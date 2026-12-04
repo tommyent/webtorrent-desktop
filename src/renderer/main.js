@@ -17,6 +17,7 @@ const { createRoot } = require('react-dom/client')
 const config = require('./lib/config')
 const sound = require('./lib/sound')
 const TorrentPlayer = require('./lib/torrent-player')
+const TorrentSummary = require('./lib/torrent-summary')
 
 // Perf optimization: Needed immediately, so do not lazy load it below
 const TorrentListController = require('./controllers/torrent-list-controller')
@@ -193,6 +194,7 @@ function updateElectron () {
     state.prev.title = state.window.title
     api.window.setTitle(state.window.title)
   }
+  state.dock.progress = state.engineStopped ? -1 : TorrentSummary.getDockProgress(state.saved.torrents)
   if (state.dock.progress.toFixed(2) !== state.prev.progress.toFixed(2)) {
     state.prev.progress = state.dock.progress
     api.window.setProgress(state.dock.progress)
@@ -208,7 +210,6 @@ const dispatchHandlers = {
     state.engineStopped = true
     state.engineStoppedAt = Date.now()
     state.modal = null
-    state.dock.progress = -1
     if (state.playing.location === 'external') api.externalPlayer.quit()
     state.playing = State.getDefaultPlayState()
     api.player.close()

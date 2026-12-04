@@ -389,11 +389,6 @@ function checkSelectedFilesDone (torrent) {
 }
 
 function getTorrentProgress () {
-  // First, track overall progress
-  const progress = client.progress
-  const hasActiveTorrents = client.torrents.some(torrent =>
-    torrent.progress !== 1 && !selectionsDone.has(torrent))
-
   // Track progress for every file in each torrent
   // TODO: ideally this would be tracked by WebTorrent, which could do it
   // more efficiently than looping over torrent.bitfield
@@ -427,11 +422,7 @@ function getTorrentProgress () {
     }
   })
 
-  return {
-    torrents: torrentProg,
-    progress,
-    hasActiveTorrents
-  }
+  return { torrents: torrentProg }
 }
 
 function startServer (torrentKey, requestId) {

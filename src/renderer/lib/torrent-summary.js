@@ -6,6 +6,7 @@ module.exports = {
   getFileOrFolder,
   getRemovalSelection,
   getDisplayOrder,
+  getDockProgress,
   getSortBy,
   getResumeBitfield
 }
@@ -78,6 +79,17 @@ const ORDERS = {
   name: (a, b) => collator.compare(a.name || '', b.name || ''),
   size: (a, b) => size(b) - size(a),
   progress: (a, b) => progress(b) - progress(a)
+}
+
+function getDockProgress (torrents) {
+  let total = 0
+  let downloading = false
+  for (const torrent of torrents) {
+    const fraction = completed(torrent) || torrent.progress?.selectedDone ? 1 : progress(torrent)
+    total += fraction
+    if (torrent.status !== 'paused' && torrent.progress && fraction < 1) downloading = true
+  }
+  return downloading ? total / torrents.length : -1
 }
 
 // The torrents in the order the list shows them. Ties keep the order added.

@@ -83,7 +83,6 @@ async function main () {
   assert.equal(b.done || c.done || torrent.done, false)
   await until('progress', () => lastProgress(1).torrent.selectedDone)
   assert.equal(lastProgress(1).torrent.done, false)
-  assert.equal(lastProgress(1).hasActiveTorrents, false, 'no dock progress bar left waiting')
   assert.deepEqual(messages('wt-file-modtimes', 1), [], 'no modtimes for a partial torrent')
 
   // Ticking b after that: downloading again (slowed so progress can show it), then done once b is in
@@ -179,6 +178,7 @@ function uiChecks () {
   const TorrentController = require('../src/renderer/controllers/torrent-controller')
   const TorrentListController = require('../src/renderer/controllers/torrent-list-controller')
   const State = require('../src/renderer/lib/state')
+  const { getDockProgress } = require('../src/renderer/lib/torrent-summary')
   const summary = {
     torrentKey: 1,
     infoHash: 'f'.repeat(40),
@@ -190,7 +190,16 @@ function uiChecks () {
   }
   const state = { saved: { prefs: {}, torrents: [summary] }, playing: { isPaused: true }, window: { isFocused: true }, dock: { badge: 0 } }
   const torrents = new TorrentController(state)
-  const progress = selectedDone => ({ torrents: [{ torrentKey: 1, ready: true, done: false, selectedDone, bitfield: { buffer: new Uint8Array([0xe0]) } }] })
+  const progress = selectedDone => ({
+    torrents: [{
+      torrentKey: 1,
+      ready: true,
+      done: false,
+      selectedDone,
+      progress: 0.5,
+      bitfield: { buffer: new Uint8Array([0xe0]) }
+    }]
+  })
 
   torrents.torrentProgress(progress(false))
   torrents.torrentDone(1, { bytesReceived: 1, complete: false })
@@ -200,6 +209,7 @@ function uiChecks () {
   assert.deepEqual(posters, [1])
   torrents.torrentProgress(progress(true))
   assert.equal(summary.status, 'seeding', 'stays done while the ticked files are')
+  assert.equal(getDockProgress(state.saved.torrents), -1, 'Dock clears when the selected files finish')
   State.saveImmediate(state)
   assert.equal(written.torrents[0].bitfield, '4A==', 'resume map kept')
 
@@ -213,6 +223,17 @@ function uiChecks () {
 
   torrents.torrentDone(1, { bytesReceived: 1, complete: true })
   assert.equal(summary.completed, true)
+
+  const unfinished = { status: 'downloading', progress: { progress: 0.5 } }
+  const dockTorrents = [
+    unfinished,
+    summary,
+    { status: 'seeding', progress: { selectedDone: true, progress: 0.25 } },
+    { status: 'paused', fileModtimes: [1] }
+  ]
+  assert.equal(getDockProgress(dockTorrents), 0.875, 'Dock counts completed and completed-by-selection torrents as 100%')
+  unfinished.status = 'paused'
+  assert.equal(getDockProgress(dockTorrents), -1, 'Dock clears when the last download is paused')
 }
 
 main().catch(err => {
