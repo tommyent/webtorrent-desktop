@@ -245,13 +245,23 @@ async function main () {
   const cp = require('node:child_process')
   const EventEmitter = require('node:events')
   const spawned = []
+  const players = []
   const realSpawn = cp.spawn
   const realRealpath = fs.promises.realpath
   cp.spawn = (command, args) => {
     const proc = new EventEmitter()
     proc.kill = () => {}
     spawned.push(args)
+    players.push(proc)
     return proc
+  }
+  // The disk check gives up after 3 seconds. The test fires that limit by hand instead of sitting it out.
+  const realSetTimeout = global.setTimeout
+  let giveUp
+  global.setTimeout = (fn, ms, ...args) => {
+    if (ms !== 3000) return realSetTimeout(fn, ms, ...args)
+    giveUp = () => fn(...args)
+    return realSetTimeout(() => {}, 0)
   }
   const released = []
   stub('windows', { main: { dispatch () {} }, webtorrent: { send: (...args) => released.push(args) } })
@@ -276,11 +286,19 @@ async function main () {
     await first
     assert.equal(spawned.length, 2, 'the launch that was waiting when playback stopped opens nothing')
     assert.deepEqual(released.at(-1), ['wt-release-external-server', 'one'], 'and gives its stream back')
-    await externalPlayer.spawn('/usr/local/bin/mpv', streamURL('four'), 'A', finished)
+    giveUp = null
+    const fourth = externalPlayer.spawn('/usr/local/bin/mpv', streamURL('four'), 'A', finished)
     assert.equal(realpaths, 2, 'checks again once the hung one has ended')
+    assert.ok(giveUp, 'the check set its 3 second limit')
+    giveUp()
+    await fourth
+    assert.equal(spawned.at(-1).at(-1), streamURL('four'), 'a drive that never answers gets the stream')
   } finally {
     cp.spawn = realSpawn
     fs.promises.realpath = realRealpath
+    global.setTimeout = realSetTimeout
+    // A player that has closed leaves no "close the dialog" timer behind to hold the test open
+    for (const player of players) player.emit('close', 0)
   }
 
   // The update check reports only a newer release, and nothing on an error reply

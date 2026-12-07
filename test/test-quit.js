@@ -20,6 +20,15 @@ stub('electron', { app, ipcMain })
 stub('../src/main/windows', { main: { win: { webContents: sender }, dispatch: (_, id) => { request = id }, show () {}, send () {} } })
 for (const name of ['log', 'menu', 'renderer-files', 'file-permissions']) stub('../src/main/' + name, {})
 
+// A quit gets 4 seconds to save (ipc.js). The test fires that limit by hand instead of sitting it out.
+const realSetTimeout = global.setTimeout
+let expire
+global.setTimeout = (fn, ms, ...args) => {
+  if (ms !== 4000) return realSetTimeout(fn, ms, ...args)
+  expire = fn
+  return realSetTimeout(() => {}, 0)
+}
+
 const ipc = require('../src/main/ipc')
 ipc.setModule('stateStore', { save: () => new Promise(resolve => pending.push(resolve)) })
 ipc.init()
@@ -40,7 +49,10 @@ async function main () {
   pending.shift()()
   await preferenceSave
   assert.equal(exits, 0, 'an earlier preference save cannot finish quit')
-  await once(app, 'quitCancelled')
+  const cancelled = once(app, 'quitCancelled')
+  assert.ok(expire, 'the quit attempt set its 4 second limit')
+  expire()
+  await cancelled
   assert.ok(requestQuit())
   assert.notEqual(request, staleRequest)
   const retry = save({ sender }, {}, request)
