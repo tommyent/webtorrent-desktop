@@ -97,6 +97,7 @@
     "open-config": "node ./bin/open-config.js",
     "postinstall": "node ./bin/patch-deps.js",
     "package": "node ./bin/package.js",
+    "release-check": "node test/release-check.js",
     "start": "npm run build && electron .",
     "test": "standard && depcheck --ignores=standard,castv2,protobufjs --ignore-dirs=build,dist",
     "test-integration": "npm run build && node ./test && node test/test-paste-privacy.js && node test/test-audit-ui.js",

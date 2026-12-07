@@ -73,6 +73,14 @@ The title is just the tag. Start the notes with the "Unofficial build" paragraph
   4. Create and seed a new torrent by drag and drop.
      - The torrent should be created and start seeding.
 
+- `test/release-check.js` runs these checks, and those of search, picture in picture and the stop-seeding rule, against the running app. Start the downloaded app with `--remote-debugging-port=9222` (the file's first lines say how on each platform), then run one step at a time, for example:
+
+  ```
+  npm run release-check -- play Sintel
+  ```
+
+  A line that starts with `FAIL` is a failed check. Drag and drop, and what the operating system asks at first launch, still need a person.
+
 ### 5. Publish it
 
 ```
