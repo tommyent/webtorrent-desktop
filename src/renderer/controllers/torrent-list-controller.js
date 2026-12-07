@@ -49,10 +49,13 @@ module.exports = class TorrentListController {
     // Unparsed rows are already excluded from saved state.
     // addedTorrentId lets the switch restart it before the engine has parsed it.
     this.state.saved.torrents.unshift({ torrentKey, status: 'new', name, addedTorrentId: torrentId })
+    this.state.search = '' // or a search could hide the row just added
 
     api.torrent.start(torrentKey, torrentId, path)
 
-    dispatch('backToList')
+    // Show the torrent in the list, unless a video is playing: a magnet link
+    // clicked in a browser, or a file in the watch folder, shouldn't close it
+    if (this.state.location.url() !== 'player') dispatch('backToList')
   }
 
   // Shows the Create Torrent page with options to seed a given file or folder
@@ -113,7 +116,10 @@ module.exports = class TorrentListController {
     api.torrent.checkPath(s.completed ?? !!s.fileModtimes ? fileOrFolder : s.path)
       .then(exists => {
         if (pendingStarts.get(s) !== request) return // paused, removed, or restarted since
-        if (exists) return start()
+        if (exists) {
+          delete s.error // it was missing before: the drive is back
+          return start()
+        }
         s.error = 'path-missing'
         s.status = 'paused'
         // Leave the player only if it is showing this torrent (resumes run in the background)
@@ -139,6 +145,8 @@ module.exports = class TorrentListController {
   toggleTorrent (infoHash) {
     const torrentSummary = TorrentSummary.getByKey(this.state, infoHash)
     if (torrentSummary.status === 'paused') {
+      // Switched back on after the stop-seeding limit switched it off: it keeps seeding
+      if (torrentSummary.seedLimit === 'reached') torrentSummary.seedLimit = 'ignored'
       torrentSummary.status = 'new'
       this.startTorrentingSummary(torrentSummary.torrentKey)
       sound.play('ENABLE')
@@ -148,6 +156,24 @@ module.exports = class TorrentListController {
     this.pauseTorrent(torrentSummary, true)
     // Paused by hand: playback priority must not switch it back on later
     this.forgetResume(torrentSummary)
+  }
+
+  // Preferences' "Stop seeding": switches off the torrents that have seeded enough
+  stopSeededTorrents () {
+    for (const torrentSummary of this.state.saved.torrents) {
+      if (!TorrentSummary.seededEnough(torrentSummary, this.state.saved.prefs)) continue
+      // Not the one being played, here or in an external player that is still
+      // open after Back: it is streamed from the torrent. And not before a finished
+      // download's file times are saved (they arrive a moment after it finishes):
+      // without them its next start re-checks every piece.
+      if (torrentSummary.infoHash === this.state.playing.infoHash) continue
+      if (Object.values(this.state.externalStreams).includes(torrentSummary.infoHash)) continue
+      if (torrentSummary.completed && !torrentSummary.fileModtimes) continue
+      this.pauseTorrent(torrentSummary, false)
+      this.forgetResume(torrentSummary) // playback priority must not switch it back on
+      torrentSummary.seedLimit = 'reached'
+      dispatch('stateSave')
+    }
   }
 
   forgetResume (torrentSummary) {
@@ -165,7 +191,11 @@ module.exports = class TorrentListController {
 
   resumeAllTorrents () {
     this.state.saved.torrents.forEach((torrentSummary) => {
-      if (torrentSummary.status === 'paused') {
+      // Not one the stop-seeding limit switched off and would switch off again
+      const limited = torrentSummary.seedLimit === 'reached' &&
+        TorrentSummary.seededEnough({ ...torrentSummary, status: 'seeding' }, this.state.saved.prefs)
+      if (torrentSummary.status === 'paused' && !limited) {
+        if (torrentSummary.seedLimit === 'reached') delete torrentSummary.seedLimit // on again, the limit still applies
         torrentSummary.status = 'downloading'
         this.startTorrentingSummary(torrentSummary.torrentKey)
       }
@@ -226,6 +256,8 @@ module.exports = class TorrentListController {
   toggleTorrentFile (infoHash, index) {
     const torrentSummary = TorrentSummary.getByKey(this.state, infoHash)
     torrentSummary.selections[index] = !torrentSummary.selections[index]
+    // A file to fetch: no longer one the stop-seeding limit is done with (Resume All skips those)
+    if (torrentSummary.selections[index] && torrentSummary.seedLimit === 'reached') delete torrentSummary.seedLimit
     dispatch('stateSave')
 
     // Let the WebTorrent process know to start or stop fetching that file
@@ -283,9 +315,11 @@ module.exports = class TorrentListController {
       : [...selection, torrentKey]
   }
 
-  // The header's Select all button: every row, or none when all are checked
+  // The header's Select all button: every row shown, or none when all are checked
   selectAllForRemoval () {
-    const keys = this.state.saved.torrents.map(torrent => torrent.torrentKey)
+    const keys = this.state.saved.torrents
+      .filter(torrent => TorrentSummary.matchesSearch(torrent, this.state.search))
+      .map(torrent => torrent.torrentKey)
     const all = keys.every(key => this.state.removalSelection.includes(key))
     this.state.removalSelection = all ? [] : keys
   }

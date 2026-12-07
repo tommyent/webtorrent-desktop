@@ -113,7 +113,11 @@ function spawnExternal (playerPath, args, token, filePath) {
 
   const child = cp.spawn(playerPath, args, { stdio: 'ignore' })
   processes.set(child, token)
-  if (filePath) windows.webtorrent.send('wt-release-external-server', token)
+  if (filePath) {
+    // The player reads the file itself: no stream is in use
+    windows.webtorrent.send('wt-release-external-server', token)
+    windows.main.dispatch('externalStreamEnded', token)
+  }
 
   // If it works, close the modal after a second
   const closeModalTimeout = setTimeout(() =>

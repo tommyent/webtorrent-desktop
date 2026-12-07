@@ -50,6 +50,13 @@ and torrent creation already existed in the upstream app; the fork improves thos
   metadata is still loading. Torrents paused for playback resume after the next launch; ones
   paused by hand stay paused.
 - **Sorting:** order the list by recently added, completed first, name, size, or progress. The choice is saved.
+- **Search:** the search field in the header filters the list by torrent name and file name,
+  ignoring case, accents, and punctuation. Press `/` or Cmd/Ctrl+F to type in it and Esc to clear
+  it. While a search is on, Select all and Remove act on the rows shown.
+- **Stop seeding:** Preferences can switch a finished torrent off as soon as it completes, or after
+  it has uploaded a share of its size or an amount in GB, whichever comes first. A torrent that is
+  playing, or that an external player is still streaming, keeps seeding until playback ends. One
+  switched back on by hand stays on.
 - **Bandwidth limits:** set global download and upload caps in decimal MB/s, including fractional
   values, or use 0 for unlimited. Changes apply without restarting the app.
 - **Removal:** check several torrents, Shift-click a range, or Select all. Checkboxes appear on
@@ -59,8 +66,9 @@ and torrent creation already existed in the upstream app; the fork improves thos
   other files. If a volume has no Trash, the app asks before deleting those files permanently.
   Overlapping removals and late engine events no longer remove the wrong row or restore removed artwork.
 - **Clearer progress:** the list distinguishes paused, verifying, waiting for peers, not seeding,
-  checking files, and finalizing states. It can identify a missing or unresponsive download folder.
-  Speed and time estimates wait until the torrent is ready.
+  checking files, and finalizing states. It can identify a missing or unresponsive download folder,
+  and the notice clears when the folder comes back. Speed and time estimates wait until the torrent
+  is ready.
 - **Errors and recovery:** errors remain visible until dismissed and offer Copy details. If the
   torrent engine stops, a restart screen explains the failure instead of leaving the app waiting.
 - **Accessible controls:** native buttons, fields, and checkboxes have keyboard focus states;
@@ -78,6 +86,12 @@ and torrent creation already existed in the upstream app; the fork improves thos
   folder symlinks are skipped, and empty selections show an error.
 - **Ready player:** an immediate Play request waits for torrent metadata, avoiding a black
   player. Poster capture retries when media arrives or the download finishes.
+- **Play without seeding:** a finished torrent that is switched off plays from its downloaded
+  files and stays off. Adding a torrent while a video plays no longer closes the player.
+- **Picture in picture:** a button in the video controls and the `I` key move the video into a
+  small window that floats above other apps.
+- **Volume and position:** the volume is kept for the next video and the next launch. The resume
+  position is saved when playback is paused and when the player closes.
 - **External players:** the chosen macOS app opens through Launch Services, and IINA is selected
   when installed and VLC is unavailable. Completed files open directly; streams for unfinished
   files continue after returning to the torrent list. Failed background resumes leave other
@@ -101,6 +115,9 @@ and torrent creation already existed in the upstream app; the fork improves thos
   DMG launches correctly and has an ad hoc signature for a first-launch prompt; it is not
   notarized. Intel Macs are not supported. The Windows installer uses this fork's icon, and
   displayed file paths use Windows separators. License notices ship inside the Mac app.
+- **Windows settings:** the torrent list and settings are kept in `%APPDATA%\WebTorrent`, which
+  the installer leaves alone. Earlier versions kept them in the installer's own folder, where
+  running the installer over an existing install deleted them.
 - **No telemetry:** the fork removed telemetry, crash-report uploads, announcements, and the old
   automatic updater. It checks GitHub once at startup for a newer release, shows a notice that
   links to its notes, and lets you turn that check off. Updates are installed manually; see

@@ -79,10 +79,13 @@ async function diskChecks () {
     await externalPlayer.spawn('/Applications/IINA.app', stream, 'A', { torrents: [torrent] })
     assert.equal(spawned.at(-1).args.at(-1), fs.realpathSync.native(file), 'completed file opens from disk')
     assert.deepEqual(released.at(-1), ['wt-release-external-server', 'example'], 'disk handoff releases stream')
+    assert.deepEqual(dispatched.at(-1), ['externalStreamEnded', 'example'], 'and tells the list nothing is streamed')
     spawned.at(-1).proc.emit('close', 0)
 
+    const before = dispatched.length
     externalPlayer.spawn('/Applications/IINA.app', stream, 'A', { torrents: [{ ...torrent, completed: false }] })
     assert.equal(spawned.at(-1).args.at(-1), stream, 'incomplete file keeps the stream')
+    assert.equal(dispatched.length, before, 'which stays in use until the player exits')
     spawned.at(-1).proc.emit('close', 0)
 
     if (process.platform !== 'win32') {

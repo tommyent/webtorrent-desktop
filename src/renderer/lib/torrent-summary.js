@@ -8,7 +8,10 @@ module.exports = {
   getDisplayOrder,
   getDockProgress,
   getSortBy,
-  getResumeBitfield
+  getResumeBitfield,
+  playsFromDisk,
+  matchesSearch,
+  seededEnough
 }
 
 const api = require('./api')
@@ -81,6 +84,24 @@ const ORDERS = {
   progress: (a, b) => progress(b) - progress(a)
 }
 
+// A finished torrent that is switched off plays from its files on disk, so
+// watching it doesn't switch it back on (and start seeding again)
+function playsFromDisk (torrentSummary) {
+  return torrentSummary.status === 'paused' && !!torrentSummary.path && completed(torrentSummary)
+}
+
+// Preferences' "Stop seeding": whether a seeding torrent has seeded enough.
+// One the owner switched back on after it was stopped (seedLimit 'ignored') hasn't.
+function seededEnough (torrentSummary, prefs) {
+  if (torrentSummary.status !== 'seeding' || torrentSummary.seedLimit === 'ignored') return false
+  if (prefs.stopSeeding === 'done') return true
+  if (prefs.stopSeeding !== 'uploaded') return false
+  const uploaded = torrentSummary.uploaded || 0
+  // Whichever limit comes first; one that is 0 or unset isn't a limit
+  return (prefs.stopSeedingPercent > 0 && uploaded >= size(torrentSummary) * prefs.stopSeedingPercent / 100) ||
+    (prefs.stopSeedingGB > 0 && uploaded >= prefs.stopSeedingGB * 1e9)
+}
+
 function getDockProgress (torrents) {
   let total = 0
   let downloading = false
@@ -92,16 +113,43 @@ function getDockProgress (torrents) {
   return downloading ? total / torrents.length : -1
 }
 
-// The torrents in the order the list shows them. Ties keep the order added.
-function getDisplayOrder (state) {
-  const order = ORDERS[getSortBy(state.saved.prefs)]
-  return order ? [...state.saved.torrents].sort(order) : state.saved.torrents
+// Search ignores case, accents and punctuation, so "big buck" finds Big.Buck.Bunny
+const fold = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')
+
+// A torrent's name and file names, folded once and kept until they change: the
+// list is filtered on every redraw, and folding 100,000 file names takes 0.1 s
+const searchTexts = new WeakMap()
+function searchText (torrentSummary) {
+  const { name, files } = torrentSummary
+  let kept = searchTexts.get(torrentSummary)
+  if (!kept || kept.name !== name || kept.files !== files) {
+    const names = [name, torrentSummary.originalName, ...(files || []).map(file => file.path || file.name)]
+    kept = { name, files, text: fold(names.filter(Boolean).join(' ')) }
+    searchTexts.set(torrentSummary, kept)
+  }
+  return kept.text
 }
 
-// The rows checked for the header's Remove button that are still in the list
-// (a row can also leave as a rejected duplicate, an error or a private magnet)
+// Whether every word searched for is in the torrent's name or one of its file names
+function matchesSearch (torrentSummary, query) {
+  const words = fold(query || '').split(' ').filter(Boolean)
+  return !words.length || words.every(word => searchText(torrentSummary).includes(word))
+}
+
+// The torrents the list shows (those the search field matches), in its order.
+// Ties keep the order added.
+function getDisplayOrder (state) {
+  const order = ORDERS[getSortBy(state.saved.prefs)]
+  const torrents = state.saved.torrents.filter(torrent => matchesSearch(torrent, state.search))
+  return order ? torrents.sort(order) : torrents
+}
+
+// The rows checked for the header's Remove button that the list shows: a row
+// can leave as a rejected duplicate, an error or a private magnet, and a search
+// hides rows, which then must not be removed with the ones in view
 function getRemovalSelection (state) {
-  return state.removalSelection.filter(key => state.saved.torrents.some(t => t.torrentKey === key))
+  const shown = new Set(getDisplayOrder(state).map(torrent => torrent.torrentKey))
+  return state.removalSelection.filter(key => shown.has(key))
 }
 
 // The piece map of an unfinished torrent, base64, so WebTorrent can resume by

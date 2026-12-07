@@ -99,11 +99,13 @@ module.exports = {
 }
 
 function getConfigPath () {
-  if (IS_PORTABLE) {
-    return PORTABLE_PATH
-  } else {
-    return path.dirname(appConfig.filePath)
-  }
+  if (IS_PORTABLE) return PORTABLE_PATH
+  // Windows: Electron's own data folder, in Roaming. application-config picks
+  // %LOCALAPPDATA%\WebTorrent, where the installer puts the app, and the
+  // installer deletes that folder on every install (main/state.js copies
+  // settings out of it once).
+  if (process.platform === 'win32' && process.env.APPDATA) return path.join(process.env.APPDATA, APP_NAME)
+  return path.dirname(appConfig.filePath)
 }
 
 function getDefaultDownloadPath () {

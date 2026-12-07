@@ -1,5 +1,26 @@
+const fs = require('fs')
 const http = require('http')
+const path = require('path')
 const { randomBytes } = require('crypto')
+
+// The media types WebTorrent's server names (it uses mime/lite). It sends every
+// other file, .mkv and .flac included, as plain bytes, and so does this.
+const TYPES = {
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.ogv': 'video/ogg',
+  '.mpg': 'video/mpeg',
+  '.mpeg': 'video/mpeg',
+  '.mp3': 'audio/mpeg',
+  '.mp2': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.ogg': 'audio/ogg',
+  '.oga': 'audio/ogg',
+  '.opus': 'audio/ogg',
+  '.spx': 'audio/ogg',
+  '.wav': 'audio/wav'
+}
 
 // A single WebTorrent server stays on loopback. Opaque, revocable grants allow
 // only file URLs; directory listings and unauthorised origins never reach it.
@@ -23,6 +44,7 @@ module.exports = class StreamServer {
       }
       grant.responses.add(res)
       res.once('close', () => grant.responses.delete(res))
+      if (grant.disk) return serveFromDisk(grant.disk.get(url.pathname), req, res)
       handle(req, res)
     }
     this.ready = new Promise((resolve, reject) => {
@@ -35,12 +57,17 @@ module.exports = class StreamServer {
     const port = await this.ready
     const token = randomBytes(32).toString('hex')
     const files = torrent.files.map(file => file.path.replace(/\\/g, '/').split('/').map(encodeURIComponent).join('/'))
-    const paths = new Set(files.filter((file, index) => fileIndex === undefined || index === fileIndex)
-      .map(file => '/webtorrent/' + torrent.infoHash + '/' + file))
+    const pathname = file => '/webtorrent/' + torrent.infoHash + '/' + file
+    const paths = new Set(files.filter((file, index) => fileIndex === undefined || index === fileIndex).map(pathname))
     const responses = new Set()
-    this.grants.set(token, { paths, responses })
+    // A finished torrent that is switched off isn't in the client (torrent is a
+    // stand-in for it): its files are read from disk, so playing it doesn't seed it
+    const disk = torrent.disk && new Map(torrent.files.map((file, index) =>
+      [pathname(files[index]), path.join(torrent.path, file.path)]))
+    this.grants.set(token, { paths, responses, disk })
     return {
       torrentKey: torrent.key,
+      disk: !!disk,
       localURL: 'http://127.0.0.1:' + port + '/webtorrent/' + torrent.infoHash,
       filePaths: files.map(file => file + '?token=' + token),
       token,
@@ -82,6 +109,44 @@ module.exports = class StreamServer {
       release: () => { grant.release(); proxy.close(); proxy.closeAllConnections() }
     }
   }
+}
+
+// Answers as WebTorrent's server does for a file in a torrent: all of it, or one
+// byte range. The file is sent as it is now, at its size now: one the user has
+// edited since (new tags, say) plays, where starting the torrent would overwrite it.
+function serveFromDisk (filePath, req, res) {
+  fs.stat(filePath, (err, stat) => {
+    if (err || !stat.isFile()) return res.writeHead(404).end()
+    const headers = {
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'no-cache, no-store, must-revalidate, max-age=0',
+      Expires: '0',
+      'Content-Type': TYPES[path.extname(filePath).toLowerCase()] || 'application/octet-stream',
+      // For DLNA players, as WebTorrent's server sends them
+      'transferMode.dlna.org': 'Streaming',
+      'contentFeatures.dlna.org': 'DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000'
+    }
+    if (req.headers.origin) headers['Access-Control-Allow-Origin'] = req.headers.origin
+    let start = 0
+    let end = stat.size - 1
+    const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '')
+    if (range && (range[1] || range[2])) {
+      if (!range[1]) start = Math.max(0, stat.size - Number(range[2])) // the last N bytes
+      else {
+        start = Number(range[1])
+        if (range[2]) end = Math.min(Number(range[2]), end)
+      }
+      if (start > end) return res.writeHead(416, { 'Content-Range': 'bytes */' + stat.size }).end()
+      headers['Content-Range'] = `bytes ${start}-${end}/${stat.size}`
+    }
+    headers['Content-Length'] = end - start + 1
+    res.writeHead(headers['Content-Range'] ? 206 : 200, headers)
+    if (req.method === 'HEAD' || !stat.size) return res.end()
+    const stream = fs.createReadStream(filePath, { start, end })
+    stream.on('error', () => res.destroy())
+    res.on('close', () => stream.destroy())
+    stream.pipe(res)
+  })
 }
 
 function parseRequestURL (reqUrl, base) {

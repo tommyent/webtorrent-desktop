@@ -67,6 +67,15 @@ module.exports = class PlaybackController {
     api.torrent.openPath(filePath)
   }
 
+  // The video in Chromium's small window that floats over other apps, and back.
+  // Chromium allows it from a click or a key press only, so it has no menu item.
+  togglePictureInPicture () {
+    const video = document.querySelector('.letterbox > video')
+    if (!video || !video.readyState || !document.pictureInPictureEnabled) return
+    const done = document.pictureInPictureElement ? document.exitPictureInPicture() : video.requestPictureInPicture()
+    done.catch(err => dispatch('error', err))
+  }
+
   // Toggle (play or pause) the currently playing media
   playPause () {
     const state = this.state
@@ -90,7 +99,7 @@ module.exports = class PlaybackController {
 
     // Do not pause active torrents if playing a fully downloaded torrent.
     const torrentSummary = TorrentSummary.getByKey(this.state, infoHash)
-    if (torrentSummary.status === 'seeding') return
+    if (torrentSummary.status === 'seeding' || TorrentSummary.playsFromDisk(torrentSummary)) return
 
     dispatch('prioritizeTorrent', infoHash)
   }
@@ -141,6 +150,7 @@ module.exports = class PlaybackController {
       this.cast.pause()
     }
     api.player.pause()
+    dispatch('stateSave') // where it stopped, so a crash doesn't lose the resume position
   }
 
   // Skip specified number of seconds (backwards if negative)
@@ -243,28 +253,37 @@ module.exports = class PlaybackController {
     // update UI to show pending playback
     sound.play('PLAY')
 
-    this.startServer(torrentSummary)
+    this.startServer(torrentSummary, index)
     api.player.open()
     this.updatePlayer(infoHash, index, true, cb)
   }
 
-  // Starts WebTorrent server for media streaming
-  startServer (torrentSummary) {
+  // Starts WebTorrent server for media streaming. index: the file to play first
+  startServer (torrentSummary, index) {
     const state = this.state
     // Identifies this playback, so a late ready event or server reply for an
     // earlier one (closed with Back, or replaced) is ignored.
     const requestId = state.playing.serverRequestId = ++serverRequests
 
-    if (torrentSummary.status === 'paused') {
+    if (torrentSummary.status !== 'paused') return serve(false)
+    const file = TorrentSummary.playsFromDisk(torrentSummary) && torrentSummary.files[index]
+    if (!file) return startTorrent()
+    // A finished torrent that is switched off stays off: its file is played from
+    // disk. If the file is gone, the torrent starts, as before, to say so or fetch it.
+    api.torrent.checkPath(api.path.join(torrentSummary.path, file.path)).catch(() => false).then(exists => {
+      if (state.playing.serverRequestId !== requestId) return
+      if (exists) serve(true)
+      else startTorrent()
+    })
+
+    function startTorrent () {
       dispatch('startTorrentingSummary', torrentSummary.torrentKey)
-      api.torrent.onceReady(torrentSummary.infoHash, onTorrentReady)
-    } else {
-      onTorrentReady()
+      api.torrent.onceReady(torrentSummary.infoHash, () => serve(false))
     }
 
-    function onTorrentReady () {
+    function serve (fromDisk) {
       if (state.playing.serverRequestId !== requestId) return
-      api.torrent.startServer(torrentSummary.torrentKey, requestId)
+      api.torrent.startServer(torrentSummary.torrentKey, requestId, fromDisk ? torrentSummary.infoHash : undefined)
     }
   }
 
@@ -306,17 +325,14 @@ module.exports = class PlaybackController {
     }
     state.playing.jumpToTime = jumpToTime
 
-    // if it's audio, parse out the metadata (artist, title, etc)
-    if (torrentSummary.status === 'paused') {
-      api.torrent.onceReady(torrentSummary.infoHash, getAudioMetadata)
-    } else {
-      getAudioMetadata()
-    }
+    // if it's audio, parse out the metadata (artist, title, etc). A paused torrent
+    // is started first, or played from disk: either way its server is up by then.
+    if (state.playing.type === 'audio') getAudioMetadata()
 
     function getAudioMetadata () {
-      if (state.playing.type === 'audio') {
-        api.torrent.getAudioMetadata(torrentSummary.torrentKey, index)
-      }
+      if (state.playing.infoHash !== infoHash || state.playing.fileIndex !== index) return // closed, or another file
+      if (torrentSummary.status === 'paused' && !state.server) return api.torrent.onceServerRunning(getAudioMetadata)
+      api.torrent.getAudioMetadata(torrentSummary.torrentKey, index, state.server?.disk ? torrentSummary.infoHash : undefined)
     }
 
     // if it's video, check for subtitles files that are done downloading
@@ -351,8 +367,10 @@ module.exports = class PlaybackController {
     const keepExternalStream = state.playing.location === 'external' && state.playing.externalPlayerOpened === true
     this.cast.cancel()
 
-    // Save volume (this session only, not in state.saved)
-    state.previousVolume = state.playing.volume
+    // Keep the volume for the next video and the next launch. While previousVolume
+    // is still set no player took it (an external player, say), so it stands.
+    if (state.previousVolume == null) state.previousVolume = state.saved.volume = state.playing.volume
+    dispatch('stateSave') // the volume, and where this video stopped
 
     // Reset the window contents back to the home screen
     state.playing = State.getDefaultPlayState()

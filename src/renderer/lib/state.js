@@ -35,6 +35,8 @@ function getDefaultState () {
     },
     selectedInfoHash: null,
     removalSelection: [], // torrentKeys checked for the header's Remove button
+    search: '', // the header's search field: the list shows the torrents that match
+    externalStreams: {}, // token -> infoHash of what an external player is streaming, also after Back
     playing: getDefaultPlayState(),
     devices: {},
     dock: {

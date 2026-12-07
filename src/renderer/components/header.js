@@ -2,7 +2,7 @@ const React = require('react')
 
 const { dispatch, dispatcher } = require('../lib/dispatcher')
 const config = require('../lib/config')
-const { getRemovalSelection, getSortBy } = require('../lib/torrent-summary')
+const { getDisplayOrder, getRemovalSelection, getSortBy } = require('../lib/torrent-summary')
 
 class Header extends React.Component {
   render () {
@@ -47,7 +47,7 @@ class Header extends React.Component {
               className='select-all'
               onClick={dispatcher('selectAllForRemoval')}
             >
-              {removalCount === state.saved.torrents.length ? 'Select none' : 'Select all'}
+              {removalCount === getDisplayOrder(state).length ? 'Select none' : 'Select all'}
             </button>
           )}
           {loc.url() === 'home' && removalCount > 0 && (
@@ -59,6 +59,19 @@ class Header extends React.Component {
             >
               Remove ({removalCount})
             </button>
+          )}
+          {loc.url() === 'home' && (
+            // An icon until it's clicked or holds text; the label passes clicks on the icon to the field
+            <label className='torrent-search' title='Search torrents and their files'>
+              <i className='icon'>search</i>
+              <input
+                type='search'
+                placeholder='Search'
+                aria-label='Search torrents and their files'
+                value={state.search}
+                onChange={e => dispatch('search', e.target.value)}
+              />
+            </label>
           )}
           {loc.url() === 'home' && (
             <select

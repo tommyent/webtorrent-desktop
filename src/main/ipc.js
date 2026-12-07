@@ -477,13 +477,37 @@ function init () {
             const known = permissions.getTorrents().some(t => t.path === args[2])
             if (args[2] !== saved.prefs.downloadPath && !known) permissions.assertSelected(args[2], 'downloadPath')
           }
+          // Playing a finished torrent that is switched off: the engine reads its
+          // files from disk, at the path recorded for it here, not one the UI names
+          if ((name === 'wt-start-server' || name === 'wt-get-audio-metadata') && args[2] != null) {
+            const path = require('path')
+            const known = permissions.getTorrents().find(t => t.infoHash === args[2])
+            if (!known || !known.path || !Array.isArray(known.files) || !permissions.isFinished(known)) {
+              throw new Error('Unknown torrent data')
+            }
+            const root = path.resolve(known.path)
+            args[2] = {
+              infoHash: known.infoHash,
+              name: known.name,
+              path: root,
+              files: known.files.map(file => {
+                const relative = path.relative(root, path.resolve(root, file.path))
+                if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+                  throw new Error('Unknown torrent data') // not below its download folder
+                }
+                return { name: file.name, path: file.path, length: file.length }
+              })
+            }
+          }
         } catch (err) {
           windows.main.send('error', err.message)
           return
         }
       }
       if (windows.webtorrent.win && e.sender === windows.webtorrent.win.webContents) {
-        if (['wt-metadata', 'wt-ready', 'wt-done'].includes(name)) permissions.recordTorrent(args[1])
+        if (['wt-metadata', 'wt-ready', 'wt-done'].includes(name)) {
+          permissions.recordTorrent(args[1], name === 'wt-done' && args[1]?.complete === true)
+        }
         // Send message to main window
         windows.main.send(name, ...args)
         log('webtorrent: got %s', name)

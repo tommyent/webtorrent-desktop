@@ -179,6 +179,11 @@ table {
   padding-top: 7px;
   overflow: hidden;
   flex: 0 1 auto;
+  /* One row: when room runs out the search field narrows. Nothing drops to a
+     second line, which the header would cut off. */
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
   opacity: 1;
   position: fixed;
   left: 0;
@@ -220,6 +225,7 @@ table {
 }
 
 .header .nav {
+  flex: none;
   font-weight: bold;
 }
 
@@ -229,9 +235,20 @@ table {
 
 .header .nav.right {
   display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
   align-items: center;
   gap: 10px;
   margin-right: 10px;
+}
+
+.header .nav.right > * {
+  flex: none;
+}
+
+.header .nav.right > .torrent-search {
+  flex: 0 1 auto;
+  min-width: 24px;
 }
 
 .header .torrent-sort {
@@ -244,6 +261,58 @@ table {
   background-color: var(--field);
   color: #ddd;
   font: 12px system-ui, sans-serif;
+}
+
+/* An icon until it is clicked or holds text; then the field opens beside it */
+.header .torrent-search {
+  -webkit-app-region: no-drag;
+  display: flex;
+  align-items: center;
+  height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background-color: var(--field);
+  color: #ddd;
+  cursor: text;
+}
+
+.header .torrent-search .icon {
+  width: 22px;
+  font-size: 16px;
+  text-align: center;
+}
+
+.header .torrent-search input {
+  color-scheme: dark;
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: none;
+  color: inherit;
+  font: 12px system-ui, sans-serif;
+}
+
+.header .torrent-search:focus-within input,
+.header .torrent-search input:not(:placeholder-shown) {
+  width: 130px;
+  padding-right: 6px;
+}
+
+.header .torrent-search:hover {
+  background-color: var(--line);
+}
+
+.header .torrent-search:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* The open field needs the room of the window's title (Mac) */
+.header:has(.torrent-search:focus-within) .title,
+.header:has(.torrent-search input:not(:placeholder-shown)) .title {
+  display: none;
 }
 
 .header .remove-selected,
@@ -287,6 +356,13 @@ table {
 
 @media (max-width: 480px) {
   .app.view-home .header .title {
+    display: none;
+  }
+}
+
+/* A narrow window has no room for the removal buttons and the sort menu */
+@media (max-width: 600px) {
+  .header:has(.remove-selected) .torrent-sort {
     display: none;
   }
 }
@@ -492,6 +568,12 @@ textarea {
   box-sizing: border-box;
   width: 100%;
   margin-top: 6px;
+}
+
+.stop-seeding select {
+  color-scheme: dark;
+  display: block;
+  margin: 6px 0 12px;
 }
 
 /*
@@ -800,6 +882,13 @@ body.drag .app::after {
   width: 100%;
 }
 
+/* In picture in picture, Chromium writes a notice in the video's top left
+   corner: keep it below the header and its Back button */
+.player .letterbox > video:picture-in-picture {
+  box-sizing: border-box;
+  padding-top: 38px;
+}
+
 .player .name {
   font-size: 20px;
   font-weight: bold;
@@ -872,7 +961,8 @@ body.drag .app::after {
   margin-top: 6px;
 }
 
-.player .controls .icon.multi-audio {
+.player .controls .icon.multi-audio,
+.player .controls .icon.picture-in-picture {
   font-size: 26px;
   margin-top: 6px;
 }
@@ -933,6 +1023,7 @@ body.drag .app::after {
 }
 
 .player .controls .closed-caption.active,
+.player .controls .picture-in-picture.active,
 .player .controls .device.active {
   color: #9af;
 }
@@ -1297,7 +1388,8 @@ label.checkbox input[type='checkbox']:focus-visible {
 
 .text-field input,
 .text-field textarea,
-.bandwidth-limits input {
+.bandwidth-limits input,
+.stop-seeding select {
   padding: 7px 10px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-field);
@@ -1320,7 +1412,8 @@ label.checkbox input[type='checkbox']:focus-visible {
 
 .text-field input:focus,
 .text-field textarea:focus,
-.bandwidth-limits input:focus {
+.bandwidth-limits input:focus,
+.stop-seeding select:focus {
   outline: none;
   border-color: var(--focus);
   box-shadow: 0 0 0 3px rgba(99, 181, 255, 0.25);

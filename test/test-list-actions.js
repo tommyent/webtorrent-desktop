@@ -101,7 +101,15 @@ async function main () {
   assert.equal(a.status, 'paused')
   assert.equal(a.error, 'path-missing')
   assert(!dispatched.includes('backToList'), 'player left alone')
-  delete a.error
+
+  // The folder is back: switching the torrent on clears the error, without a restart.
+  calls.length = 0
+  list.toggleTorrent(1)
+  pathChecks.shift()(true)
+  await settle()
+  assert.equal(a.error, undefined, 'error cleared once the path is back')
+  assert.deepEqual(calls, [['start', 1]])
+  list.toggleTorrent(1)
 
   // A completed torrent's own file must still be there; if it's the one playing, leave the player.
   a.completed = true
@@ -270,7 +278,143 @@ async function main () {
   assert.throws(() => validate({ ...pending, path: '/other' }), /paths cannot be changed/)
   assert.throws(() => validate({ ...pending, files: [{ path: 'other' }] }), /paths cannot be changed/)
 
-  console.log('List action regressions passed: switch during path check, on/off/on, pause all, missing folder, multi-remove, restart before parse, checked rows that leave, fast resume, poster on done, periodic map save')
+  // Only the engine says a download finished, which is what lets its files be
+  // played from disk: a save from the UI can't mark one finished.
+  assert(!permissions.isFinished(engineMetadata))
+  const forged = { ...pending, completed: true }
+  validate(forged)
+  assert.equal(forged.completed, false)
+  permissions.recordTorrent(engineMetadata)
+  assert(!permissions.isFinished(engineMetadata), 'metadata alone is not done')
+  permissions.recordTorrent(engineMetadata, true)
+  const done = { ...pending, completed: true }
+  validate(done)
+  assert(permissions.isFinished(engineMetadata) && done.completed)
+  assert(!permissions.isFinished({ ...engineMetadata, path: '/elsewhere' }), 're-added into another folder: not verified there')
+  // At launch: what the saved list says, as older versions wrote it too
+  const atLaunch = [{ completed: true }, { status: 'paused', fileModtimes: [1] }, { status: 'paused' }, { status: 'seeding', completed: false }]
+    .map((torrent, index) => ({ ...torrent, infoHash: String(index + 5).repeat(40), path: '/downloads' }))
+  permissions.initialize({ prefs: {}, torrents: atLaunch })
+  assert.deepEqual(atLaunch.map(torrent => permissions.isFinished(torrent)), [true, true, false, false])
+
+  // A torrent added while a video plays (a magnet link clicked in a browser, the
+  // watch folder) is added in the background: the player stays open.
+  const added = letter => magnet.replace(hash, letter.repeat(40))
+  dispatched.length = 0
+  list.addTorrent(added('7'))
+  assert(dispatched.includes('backToList'), 'added from the list: shows the list')
+  dispatched.length = 0
+  state.location.url = () => 'player'
+  list.addTorrent(added('8'))
+  assert(!dispatched.includes('backToList'), 'added during playback: player left open')
+  assert.equal(state.saved.torrents[0].addedTorrentId, added('8'))
+
+  // Search: every word must be in the torrent's name or a file name; case,
+  // accents and punctuation don't count. A row the search hides can't be removed
+  // with the ones in view, and adding a torrent ends the search so its row shows.
+  const { matchesSearch, getDisplayOrder } = require('../src/renderer/lib/torrent-summary')
+  const bunny = { torrentKey: 40, name: 'Big.Buck.Bunny.1080p', files: [{ path: 'Big Buck Bunny/Les Misérables (sample).mkv' }] }
+  for (const query of ['', '  ', 'big buck', 'BUNNY 1080P', 'buck.bunny', 'miserables', 'sample mkv']) {
+    assert(matchesSearch(bunny, query), JSON.stringify(query) + ' matches')
+  }
+  for (const query of ['sintel', 'big sintel', '720p']) assert(!matchesSearch(bunny, query), query + ' does not match')
+  const sintel = { torrentKey: 41, name: 'Sintel' }
+  const searching = {
+    nextTorrentKey: 42,
+    saved: { prefs: { downloadPath: '/downloads' }, torrents: [bunny, sintel] },
+    removalSelection: [40, 41],
+    search: 'sintel',
+    location: { url: () => 'home' }
+  }
+  const searchList = new TorrentListController(searching)
+  assert.deepEqual(getDisplayOrder(searching), [sintel])
+  assert.deepEqual(getRemovalSelection(searching), [41], 'a checked row that the search hides is left out')
+  searchList.selectAllForRemoval()
+  assert.deepEqual(searching.removalSelection, [], 'every row shown was checked: Select none')
+  searchList.selectAllForRemoval()
+  assert.deepEqual(searching.removalSelection, [41], 'Select all checks only the rows shown')
+  searchList.addTorrent(added('6'))
+  assert.equal(searching.search, '')
+
+  // Stop seeding (Preferences): only a seeding torrent, never by default; at
+  // once, or at whichever upload limit comes first (0 is no limit).
+  const { seededEnough } = require('../src/renderer/lib/torrent-summary')
+  const seed = { status: 'seeding', uploaded: 5e9, files: [{ length: 4e9 }, { length: 6e9 }] }
+  assert(!seededEnough(seed, {}))
+  assert(!seededEnough(seed, { stopSeeding: 'never' }))
+  assert(seededEnough(seed, { stopSeeding: 'done' }))
+  assert(!seededEnough({ ...seed, status: 'downloading' }, { stopSeeding: 'done' }))
+  assert(!seededEnough(seed, { stopSeeding: 'uploaded' }), 'no limit set')
+  assert(!seededEnough(seed, { stopSeeding: 'uploaded', stopSeedingPercent: 0, stopSeedingGB: 0 }))
+  assert(seededEnough(seed, { stopSeeding: 'uploaded', stopSeedingPercent: 50 }), 'half of 10 GB')
+  assert(!seededEnough(seed, { stopSeeding: 'uploaded', stopSeedingPercent: 51 }))
+  assert(seededEnough(seed, { stopSeeding: 'uploaded', stopSeedingPercent: 200, stopSeedingGB: 5 }), 'the amount comes first')
+  assert(!seededEnough(seed, { stopSeeding: 'uploaded', stopSeedingPercent: 200, stopSeedingGB: 5.1 }))
+  assert(!seededEnough({ ...seed, uploaded: undefined }, { stopSeeding: 'uploaded', stopSeedingGB: 1 }))
+  assert(!seededEnough({ ...seed, seedLimit: 'ignored' }, { stopSeeding: 'done' }))
+
+  // The check that runs every few seconds: it leaves alone the torrent being
+  // played and one whose file times aren't saved yet, switches the rest off
+  // without the sound, and a torrent switched back on by hand keeps seeding.
+  const seeding = (key, letter, more) => ({ ...row(key, letter), status: 'seeding', completed: true, fileModtimes: [1], ...more })
+  const [played, fresh, due, partial] = [
+    seeding(50, 'c'), seeding(51, 'd', { fileModtimes: undefined }), seeding(52, 'e'), seeding(53, 'f', { completed: false, fileModtimes: undefined })
+  ]
+  const seedState = {
+    saved: { prefs: { stopSeeding: 'done' }, torrents: [played, fresh, due, partial, row(54, 'g')], torrentsToResume: [due.infoHash] },
+    removalSelection: [],
+    search: '',
+    externalStreams: {},
+    playing: { infoHash: played.infoHash },
+    location: { url: () => 'home' }
+  }
+  const seedList = new TorrentListController(seedState)
+  calls.length = 0
+  seedList.stopSeededTorrents()
+  assert.deepEqual(calls, [['stop', 52], ['stop', 53]])
+  assert.deepEqual([played, fresh, due, partial].map(t => t.status), ['seeding', 'seeding', 'paused', 'paused'])
+  assert.deepEqual([due.seedLimit, partial.seedLimit, played.seedLimit], ['reached', 'reached', undefined])
+  assert.deepEqual(seedState.saved.torrentsToResume, [], 'playback priority would switch it back on')
+  seedState.playing.infoHash = null
+  fresh.fileModtimes = [1]
+  seedList.stopSeededTorrents()
+  assert.deepEqual(calls.slice(2), [['stop', 50], ['stop', 51]])
+  seedList.toggleTorrent(due.infoHash)
+  assert.equal(due.seedLimit, 'ignored')
+  due.status = 'seeding'
+  calls.length = 0
+  seedList.stopSeededTorrents()
+  assert.deepEqual(calls, [], 'switched back on by hand: left seeding')
+  seedList.pauseTorrent(due, false)
+  seedList.toggleTorrent(due.infoHash)
+  assert.equal(due.seedLimit, 'ignored', 'and it stays that way')
+
+  // One an external player still streams after Back keeps seeding until that player exits
+  const streamed = seeding(55, 'h')
+  seedState.saved.torrents.push(streamed)
+  seedState.externalStreams.token = streamed.infoHash
+  calls.length = 0
+  seedList.stopSeededTorrents()
+  assert.deepEqual(calls, [])
+  delete seedState.externalStreams.token
+  seedList.stopSeededTorrents()
+  assert.deepEqual(calls, [['stop', 55]])
+
+  // Resume All leaves off what the limit switched off: it would be switched off again
+  seedList.resumeAllTorrents()
+  assert.deepEqual([played, partial, streamed].map(t => t.status), ['paused', 'paused', 'paused'])
+  // ...unless a file was ticked since: it has data to fetch
+  partial.selections = [true, false]
+  seedList.toggleTorrentFile(partial.infoHash, 1)
+  seedList.resumeAllTorrents()
+  assert.deepEqual([played, partial, streamed].map(t => t.status), ['paused', 'downloading', 'paused'])
+  partial.status = 'paused'
+  seedState.saved.prefs.stopSeeding = 'never'
+  seedList.resumeAllTorrents()
+  assert.deepEqual([played, partial, streamed].map(t => t.status), ['downloading', 'downloading', 'downloading'])
+  assert.deepEqual([played, partial, streamed].map(t => t.seedLimit), [undefined, undefined, undefined], 'on again: no longer marked as stopped by the limit')
+
+  console.log('List action regressions passed: switch during path check, on/off/on, pause all, missing folder and its return, multi-remove, restart before parse, checked rows that leave, fast resume, poster on done, periodic map save, add during playback, search, stop seeding')
 }
 
 main().catch(err => {

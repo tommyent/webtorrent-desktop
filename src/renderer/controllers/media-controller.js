@@ -61,6 +61,9 @@ module.exports = class MediaController {
       const mediaURL = Playlist.getCurrentLocalURL(state)
       playing.externalPlayerToken = new URL(mediaURL).searchParams.get('token')
       playing.externalPlayerOpened = true
+      // Until that player exits, or was handed the finished file instead of the
+      // stream, the stop-seeding limit leaves its torrent on
+      state.externalStreams[playing.externalPlayerToken] = playing.infoHash
       api.externalPlayer.open(
         state.saved.prefs.externalPlayerPath,
         mediaURL,

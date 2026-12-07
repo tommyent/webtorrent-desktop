@@ -5,6 +5,7 @@ const path = require('node:path')
 process.env.NODE_ENV = 'test'
 
 const sent = []
+const pathChecks = []
 const stopped = []
 const ready = {}
 global.window = {
@@ -13,7 +14,8 @@ global.window = {
     config: { STATIC_PATH: __dirname },
     player: { close () {}, update () {} },
     torrent: {
-      startServer: (torrentKey, requestId) => sent.push([torrentKey, requestId]),
+      startServer: (torrentKey, requestId, infoHash) => sent.push([torrentKey, requestId, infoHash]),
+      checkPath: filePath => new Promise(resolve => pathChecks.push([filePath, resolve])),
       stopServer: keepExternal => stopped.push(keepExternal),
       onceReady: (infoHash, callback) => { ready[infoHash] = callback }
     },
@@ -26,7 +28,7 @@ const State = require('../src/renderer/lib/state')
 
 const a = { infoHash: 'a'.repeat(40), torrentKey: 1, status: 'paused' }
 const b = { infoHash: 'b'.repeat(40), torrentKey: 2, status: 'seeding' }
-const state = { playing: State.getDefaultPlayState(), saved: { prefs: {}, torrents: [a, b] }, window: {} }
+const state = { playing: State.getDefaultPlayState(), saved: { prefs: {}, torrents: [a, b] }, window: {}, externalStreams: {} }
 const playback = new PlaybackController(state, {}, () => {}, { cancel () {} })
 const torrents = new TorrentController(state)
 const reply = (torrent, requestId) => ({ localURL: 'http://127.0.0.1:1/webtorrent/' + torrent.infoHash, filePaths: [], requestId })
@@ -82,6 +84,7 @@ assert.equal(state.playing.externalPlayerOpened, true)
 assert.equal(state.playing.externalPlayerToken, 'kept')
 playback.closePlayer()
 assert.equal(stopped.at(-1), true, 'Back after external launch keeps its stream')
+assert.equal(Object.keys(state.externalStreams)[0], 'kept', 'and the stop-seeding limit knows its torrent is still streamed')
 assert.deepEqual(quit, [], 'Back leaves the external player running')
 
 // Windows taskbar toolbar buttons map (hasNext, hasPrevious) in the same order as menu.
@@ -133,4 +136,68 @@ try {
   delete global.window.Image
 }
 
-console.log('Playback server regressions passed: ready after Back, late reply, external stream after Back, thumbar flags, hover preview')
+// A finished torrent that is switched off plays from its file on disk and stays
+// off. If the file is gone it starts, as an unfinished one does.
+async function playFromDisk () {
+  const started = []
+  require('../src/renderer/lib/dispatcher').setDispatch((action, key) => {
+    if (action === 'startTorrentingSummary') started.push(key)
+  })
+  const settle = () => new Promise(resolve => setImmediate(resolve))
+  const c = { infoHash: 'c'.repeat(40), torrentKey: 3, status: 'paused', completed: true, path: '/downloads', files: [{ path: 'c.mp4' }] }
+  playback.closePlayer()
+  playback.startServer(c, 0)
+  assert.equal(pathChecks.at(-1)[0], path.join('/downloads', 'c.mp4'))
+  pathChecks.at(-1)[1](true)
+  await settle()
+  assert.deepEqual([sent.at(-1)[0], sent.at(-1)[2]], [c.torrentKey, c.infoHash], 'served from disk')
+  assert.deepEqual(started, [], 'the torrent stays off')
+
+  playback.closePlayer()
+  playback.startServer(c, 0)
+  pathChecks.at(-1)[1](false)
+  await settle()
+  assert.deepEqual(started, [c.torrentKey], 'file gone: the torrent starts')
+  ready[c.infoHash]()
+  assert.deepEqual([sent.at(-1)[0], sent.at(-1)[2]], [c.torrentKey, undefined])
+
+  // Back while the file is looked for: nothing is served afterwards.
+  const before = sent.length
+  playback.closePlayer()
+  playback.startServer(c, 0)
+  playback.closePlayer()
+  pathChecks.at(-1)[1](true)
+  await settle()
+  assert.equal(sent.length, before)
+
+  // An unfinished one that is off, or a finished one that is on, is streamed as before.
+  playback.startServer({ ...c, completed: false }, 0)
+  assert.deepEqual(started, [c.torrentKey, c.torrentKey])
+  playback.closePlayer()
+  playback.startServer({ ...c, status: 'seeding' }, 0)
+  assert.deepEqual([sent.at(-1)[0], sent.at(-1)[2]], [c.torrentKey, undefined])
+
+  // Picture in picture: asked of a video that has loaded, left when it is on,
+  // and nothing (no error) before the video has loaded or when there is none.
+  const calls = []
+  const video = { readyState: 0, requestPictureInPicture: () => { calls.push('enter'); return Promise.resolve() } }
+  global.document = {
+    pictureInPictureEnabled: true,
+    pictureInPictureElement: null,
+    querySelector: () => video,
+    exitPictureInPicture: () => { calls.push('leave'); return Promise.resolve() }
+  }
+  playback.togglePictureInPicture()
+  video.readyState = 4
+  playback.togglePictureInPicture()
+  global.document.pictureInPictureElement = video
+  playback.togglePictureInPicture()
+  global.document.querySelector = () => null
+  playback.togglePictureInPicture()
+  assert.deepEqual(calls, ['enter', 'leave'])
+  delete global.document
+}
+
+playFromDisk().then(() => {
+  console.log('Playback server regressions passed: ready after Back, late reply, external stream after Back, thumbar flags, hover preview, play from disk, picture in picture')
+}, err => { console.error(err); process.exitCode = 1 })

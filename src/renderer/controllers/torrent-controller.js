@@ -171,12 +171,19 @@ module.exports = class TorrentController {
 
   torrentProgress (progressInfo) {
     // Update progress for each individual torrent
+    const counted = this.uploaded || {}
+    this.uploaded = {}
     progressInfo.torrents.forEach((p) => {
       const torrentSummary = this.getTorrentSummary(p.torrentKey)
       if (!torrentSummary) {
         console.log('warning: got progress for missing torrent %s', p.torrentKey)
         return
       }
+      // The engine counts uploads from when the torrent last started; the summary
+      // keeps the total across starts, for Preferences' stop-seeding limits
+      const before = counted[p.torrentKey] <= p.uploaded ? counted[p.torrentKey] : 0
+      if (p.uploaded > before) torrentSummary.uploaded = (torrentSummary.uploaded || 0) + p.uploaded - before
+      this.uploaded[p.torrentKey] = p.uploaded
       torrentSummary.progress = p
       if (p.ready && torrentSummary.completed !== p.done) {
         torrentSummary.completed = p.done

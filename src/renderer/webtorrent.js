@@ -86,6 +86,9 @@ const externalGrants = new Map()
 // player was closed or replaced doesn't publish a server.
 let serverRequest = 0
 let castEngine = null
+// Finished torrents that are switched off and being played: torrentKey -> a
+// stand-in with the parts of a torrent that playback reads, for their files on disk
+const diskTorrents = new Map()
 
 // Used for diffing, so we only send progress updates when necessary
 let prevProgress = null
@@ -124,10 +127,10 @@ function init () {
     saveTorrentFile(torrentKey))
   ipcRenderer.on('wt-generate-torrent-poster', (e, torrentKey) =>
     generateTorrentPoster(torrentKey))
-  ipcRenderer.on('wt-get-audio-metadata', (e, torrentKey, index) =>
-    getAudioMetadata(torrentKey, index))
-  ipcRenderer.on('wt-start-server', (e, torrentKey, requestId) =>
-    startServer(torrentKey, requestId))
+  ipcRenderer.on('wt-get-audio-metadata', (e, torrentKey, index, disk) =>
+    getAudioMetadata(torrentKey, index, disk))
+  ipcRenderer.on('wt-start-server', (e, torrentKey, requestId, disk) =>
+    startServer(torrentKey, requestId, disk))
   ipcRenderer.on('wt-stop-server', (e, keepExternal) =>
     stopServer(keepExternal))
   ipcRenderer.on('wt-release-external-server', (e, token) =>
@@ -157,7 +160,7 @@ function init () {
 function getCastEngine () {
   if (!castEngine) {
     castEngine = new CastEngine({
-      getTorrent,
+      getTorrent: torrentKey => getPlayable(torrentKey) || getTorrent(torrentKey),
       getServerInfo: (torrent, index) => ensureServer().cast(torrent, index, networkAddress()),
       send: envelope => ipcRenderer.send('wt-cast-event', envelope)
     })
@@ -204,6 +207,26 @@ function getTorrentByKey (torrentKey) {
   return client.torrents.find(t => t.key === torrentKey) || null
 }
 
+// The torrent to play: the running one, or a stand-in for the files on disk of
+// a finished torrent that is switched off. disk is its record (path and files)
+// from the main process, sent when the UI plays one.
+function getPlayable (torrentKey, disk) {
+  const torrent = getTorrentByKey(torrentKey)
+  if (torrent) return torrent
+  if (disk) {
+    diskTorrents.set(torrentKey, {
+      key: torrentKey,
+      infoHash: disk.infoHash,
+      name: disk.name,
+      path: disk.path,
+      files: disk.files.map(file => ({ name: file.name, path: file.path, length: file.length, done: true })),
+      ready: true,
+      disk: true
+    })
+  }
+  return diskTorrents.get(torrentKey) || null
+}
+
 function whenReady (torrent, fn) {
   if (torrent.ready) fn()
   else torrent.once('ready', fn)
@@ -211,6 +234,7 @@ function whenReady (torrent, fn) {
 
 function stopTorrenting (torrentKey) {
   console.log('--- STOP TORRENTING: ', torrentKey)
+  diskTorrents.delete(torrentKey)
   if (playbackGrant?.torrentKey === torrentKey) releaseGrant()
   for (const [token, grant] of externalGrants) {
     if (grant.torrentKey === torrentKey) releaseExternalServer(token)
@@ -415,6 +439,7 @@ function getTorrentProgress () {
       downloaded: torrent.downloaded,
       downloadSpeed: torrent.downloadSpeed,
       uploadSpeed: torrent.uploadSpeed,
+      uploaded: torrent.uploaded,
       numPeers: torrent.numPeers,
       length: torrent.length,
       bitfield: torrent.bitfield,
@@ -425,9 +450,9 @@ function getTorrentProgress () {
   return { torrents: torrentProg }
 }
 
-function startServer (torrentKey, requestId) {
+function startServer (torrentKey, requestId, disk) {
   const request = ++serverRequest
-  const torrent = getTorrentByKey(torrentKey)
+  const torrent = getPlayable(torrentKey, disk)
   if (!torrent) return onError(new Error('Unknown torrent'))
   whenReady(torrent, () => startServerFromReadyTorrent(torrent, request, requestId))
 }
@@ -478,8 +503,8 @@ function releaseExternalServer (token) {
 
 console.log('Initializing...')
 
-function getAudioMetadata (torrentKey, index) {
-  const torrent = getTorrentByKey(torrentKey)
+function getAudioMetadata (torrentKey, index, disk) {
+  const torrent = getPlayable(torrentKey, disk)
   if (!torrent) return onError(new Error('Unknown torrent'))
   whenReady(torrent, () => sendAudioMetadata(torrent, index))
 }

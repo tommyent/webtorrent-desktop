@@ -49,6 +49,7 @@ function onState (err, _state) {
   window.dispatch = dispatch
 
   delete state.saved.telemetry
+  state.previousVolume = state.saved.volume
   sound.init(state)
 
   // Create controllers
@@ -113,6 +114,7 @@ function onState (err, _state) {
   // a progress bar and to keep the cursor in sync when playing a video
   setInterval(update, 1000)
   setInterval(() => controllers.torrent().checkpointResumeMaps(), 60 * 1000)
+  setInterval(() => controllers.torrentList().stopSeededTorrents(), 5000)
 
   // Listen for messages from the main process
   setupIpc()
@@ -166,6 +168,9 @@ function delayedInit () {
 
   // ...window visibility state.
   document.addEventListener('webkitvisibilitychange', onVisibilityChange)
+  // Redraw the player's picture-in-picture button when the small window opens or closes
+  document.addEventListener('enterpictureinpicture', () => update())
+  document.addEventListener('leavepictureinpicture', () => update())
   onVisibilityChange()
 
   controllers.cast().scan(true)
@@ -211,6 +216,7 @@ const dispatchHandlers = {
     state.engineStoppedAt = Date.now()
     state.modal = null
     if (state.playing.location === 'external') api.externalPlayer.quit()
+    state.externalStreams = {}
     state.playing = State.getDefaultPlayState()
     api.player.close()
   },
@@ -239,6 +245,8 @@ const dispatchHandlers = {
   toggleRemovalSelection: (torrentKey, range) =>
     controllers.torrentList().toggleRemovalSelection(torrentKey, range),
   selectAllForRemoval: () => controllers.torrentList().selectAllForRemoval(),
+  search: query => { state.search = query },
+  focusSearch,
   confirmRemoveSelected: () =>
     controllers.torrentList().confirmRemoveSelected(),
   deleteTorrents: (torrentKeys, deleteData) =>
@@ -262,6 +270,7 @@ const dispatchHandlers = {
   // Playback
   playFile: (infoHash, index) => controllers.playback().playFile(infoHash, index),
   playPause: () => controllers.playback().playPause(),
+  togglePictureInPicture: () => controllers.playback().togglePictureInPicture(),
   nextTrack: () => controllers.playback().nextTrack(),
   previousTrack: () => controllers.playback().previousTrack(),
   skip: (time) => controllers.playback().skip(time),
@@ -296,7 +305,9 @@ const dispatchHandlers = {
   externalPlayerModalClosed: token => {
     if (state.playing.location === 'external' && state.playing.externalPlayerToken === token) state.modal = null
   },
+  externalStreamEnded: token => { delete state.externalStreams[token] },
   externalPlayerExited: (token, code) => {
+    delete state.externalStreams[token]
     if (state.playing.location !== 'external' || state.playing.externalPlayerToken !== token) return
     if (code === 0) backToList()
     else controllers.media().externalPlayerNotFound()
@@ -415,9 +426,27 @@ function escapeBack () {
     dispatch('exitModal')
   } else if (state.window.isFullScreen) {
     dispatch('toggleFullScreen')
-  } else {
+  } else if (!leaveSearch()) {
     dispatch('back')
   }
+}
+
+// Puts the cursor in the list's search field. False when the field isn't in reach.
+function focusSearch () {
+  const field = !state.modal && document.querySelector('.torrent-search input')
+  if (!field) return false
+  field.focus()
+  field.select()
+  return true
+}
+
+// Esc clears the search and leaves its field. False when there was nothing to leave.
+function leaveSearch () {
+  const field = document.querySelector('.torrent-search input')
+  if (!field || (!state.search && document.activeElement !== field)) return false
+  state.search = ''
+  field.blur()
+  return true
 }
 
 function setGlobalTrackers () {
@@ -479,9 +508,7 @@ function onOpen (files) {
   const allSubtitles = files.every(controllers.subtitles().isSubtitle)
 
   if (allTorrents) {
-    // Drop torrents onto the app: go to home screen, add torrents, no matter what
-    dispatch('backToList')
-    // All .torrent files? Add them.
+    // All .torrent files? Add them (addTorrent goes to the home screen, unless a video is playing)
     files.forEach((file) => controllers.torrentList().addTorrent(file))
   } else if (url === 'player' && allSubtitles) {
     // Drop subtitles onto a playing video: add subtitles
@@ -543,8 +570,12 @@ function onKeydown (e) {
     dispatch('changePlaybackRate', 1)
   } else if (key === '<') {
     dispatch('changePlaybackRate', -1)
-  } else if (key === 'f') {
+  } else if (key === 'f' && !e.ctrlKey && !e.metaKey) { // not the menu's Search Torrents shortcut
     dispatch('toggleFullScreen')
+  } else if (key === 'i' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    dispatch('togglePictureInPicture')
+  } else if (key === '/') {
+    if (focusSearch()) e.preventDefault() // or the field would get the slash
   }
 
   update()

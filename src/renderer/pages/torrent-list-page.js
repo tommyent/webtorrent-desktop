@@ -35,6 +35,13 @@ module.exports = class TorrentList extends React.Component {
       (torrentSummary) => this.renderTorrent(torrentSummary)
     )
     contents.push(...torrentElems)
+    if (state.search && !torrentElems.length) {
+      contents.push(
+        <p key='no-matches'>
+          No torrent or file name matches “{state.search}”. <a href='#' onClick={dispatcher('search', '')}>Clear search</a>
+        </p>
+      )
+    }
     contents.push(
       <div key='torrent-placeholder' className='torrent-placeholder'>
         <span className='ellipsis'>Drop a torrent file here or paste a magnet link</span>
@@ -115,7 +122,8 @@ module.exports = class TorrentList extends React.Component {
       : folderStatus === 'missing' ? 'Download folder missing' : null
     let progElems
     if (torrentSummary.error) {
-      progElems = [getErrorMessage(torrentSummary)]
+      // The switch stays: switching it on checks the path again
+      progElems = [renderActiveSwitch(), getErrorMessage(torrentSummary)]
     } else if (torrentSummary.status !== 'paused' && prog) {
       progElems = [
         renderActiveSwitch(),
@@ -441,7 +449,7 @@ function getErrorMessage (torrentSummary) {
     return (
       <span key='path-missing'>
         Path missing.<br />
-        Fix and restart the app, or delete the torrent.
+        Put it back and switch the torrent on, or delete the torrent.
       </span>
     )
   }

@@ -1,6 +1,7 @@
 const api = require('../lib/api')
 
 const { dispatch } = require('../lib/dispatcher')
+const TorrentSummary = require('../lib/torrent-summary')
 
 module.exports = class SubtitlesController {
   constructor (state) {
@@ -61,11 +62,14 @@ module.exports = class SubtitlesController {
   checkForSubtitles () {
     if (this.state.playing.type !== 'video') return
     const torrentSummary = this.state.getPlayingTorrentSummary()
-    if (!torrentSummary || !torrentSummary.progress) return
+    if (!torrentSummary) return
+    // A finished torrent played from disk reports no progress: all its files are there
+    const progress = torrentSummary.progress
+    if (!progress && !TorrentSummary.playsFromDisk(torrentSummary)) return
 
-    torrentSummary.progress.files.forEach((fp, ix) => {
-      if (fp.numPieces !== fp.numPiecesPresent) return // ignore incomplete files
-      const file = torrentSummary.files[ix]
+    torrentSummary.files.forEach((file, ix) => {
+      const fp = progress && progress.files[ix]
+      if (fp && fp.numPieces !== fp.numPiecesPresent) return // ignore incomplete files
       if (!this.isSubtitle(file.name)) return
       const filePath = api.path.join(torrentSummary.path, file.path)
       this.addSubtitles([filePath], false)

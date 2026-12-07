@@ -46,6 +46,16 @@ module.exports = class Player extends React.Component {
   }
 }
 
+// The tag the volume was last applied to
+let lastMediaElement = null
+
+// The media tag's ref: React calls it with null when the tag goes away (Back, a
+// cast, the next file being audio). The small picture-in-picture window would
+// otherwise stay open on the video's last frame.
+function closePictureInPicture (mediaElement) {
+  if (!mediaElement && document.pictureInPictureElement) document.exitPictureInPicture().catch(console.error)
+}
+
 // Handles volume change by wheel
 function handleVolumeWheel (e) {
   dispatch('changeVolume', (-e.deltaY | e.deltaX) / 500)
@@ -102,7 +112,11 @@ function renderMedia (state) {
     if (state.previousVolume !== null && isFinite(state.previousVolume)) {
       mediaElement.volume = state.previousVolume
       state.previousVolume = null
+    } else if (mediaElement !== lastMediaElement) {
+      // The next file's tag (audio after a video, say) starts at full volume
+      mediaElement.volume = state.playing.volume
     }
+    lastMediaElement = mediaElement
 
     // Set volume
     if (state.playing.setVolume !== null && isFinite(state.playing.setVolume)) {
@@ -139,7 +153,8 @@ function renderMedia (state) {
       audioTracks[j].enabled = isSelectedTrack
     }
 
-    state.playing.volume = mediaElement.volume
+    // Saved too, so quitting from the player keeps it for the next launch
+    state.playing.volume = state.saved.volume = mediaElement.volume
   }
 
   // Add subtitles to the <video> tag
@@ -164,6 +179,7 @@ function renderMedia (state) {
   const mediaTag = (
     <MediaTagName
       src={Playlist.getCurrentLocalURL(state)}
+      ref={closePictureInPicture}
       onDoubleClick={dispatcher('toggleFullScreen')}
       onClick={dispatcher('playPause')}
       onLoadedMetadata={onLoadedMetadata}
@@ -413,14 +429,21 @@ function renderAudioMetadata (state) {
   return (<div key='audio-metadata' className='audio-metadata'>{elems}</div>)
 }
 
+// A torrent that is switched off (one played from disk) reports nothing: the
+// speeds and peers it last reported are stale
+function liveProgress (torrentSummary) {
+  return (torrentSummary.status !== 'paused' && torrentSummary.progress) || {}
+}
+
 function renderLoadingSpinner (state) {
   if (state.playing.isPaused) return
   const isProbablyStalled = state.playing.isStalled ||
     (new Date().getTime() - state.playing.lastTimeUpdate > 2000)
   if (!isProbablyStalled) return
 
-  const prog = state.getPlayingTorrentSummary().progress || {}
-  let fileProgress = 0
+  const prog = liveProgress(state.getPlayingTorrentSummary())
+  // A finished torrent played from disk reports no progress: the whole file is there
+  let fileProgress = state.server && state.server.disk ? 100 : 0
   if (prog.files) {
     const file = prog.files[state.playing.fileIndex]
     fileProgress = Math.floor(100 * file.numPiecesPresent / file.numPieces)
@@ -474,7 +497,7 @@ function renderCastScreen (state) {
   else if (isCast && !isStarting) castStatus = 'Connected to ' + castName
   else castStatus = ''
 
-  const prog = state.getPlayingTorrentSummary().progress || {}
+  const prog = liveProgress(state.getPlayingTorrentSummary())
 
   // Show a nice title image, if possible
   const style = {
@@ -728,6 +751,21 @@ function renderPlayerControls (state) {
         library_music
       </button>
     ))
+    if (state.playing.location === 'local' && document.pictureInPictureEnabled) {
+      elements.push((
+        <button
+          type='button'
+          key='picture-in-picture'
+          className={'icon picture-in-picture float-right ' + (document.pictureInPictureElement ? 'active' : '')}
+          onClick={dispatcher('togglePictureInPicture')}
+          aria-label='Picture in picture'
+          aria-pressed={!!document.pictureInPictureElement}
+          title='Picture in picture (I)'
+        >
+          picture_in_picture_alt
+        </button>
+      ))
+    }
   }
 
   // If we've detected a Chromecast or AppleTV, the user can play video there
@@ -988,7 +1026,13 @@ function renderLoadingBar (state) {
 
   const torrentSummary = state.getPlayingTorrentSummary()
   if (!torrentSummary.progress) {
-    return null
+    // A finished torrent played from disk reports no progress: the whole file is there
+    if (!state.server || !state.server.disk) return null
+    return (
+      <div key='loading-bar' className='loading-bar'>
+        <div className='loading-bar-part' style={{ left: 0, width: '100%' }} />
+      </div>
+    )
   }
 
   // Find all contiguous parts of the torrent which are loaded

@@ -141,6 +141,14 @@ function getMenuTemplate () {
         },
         {
           role: 'selectall'
+        },
+        {
+          type: 'separator'
+        },
+        {
+          label: 'Search Torrents',
+          accelerator: 'CmdOrCtrl+F',
+          click: () => windows.main.dispatch('focusSearch')
         }
       ]
     },

@@ -114,8 +114,9 @@ contextBridge.exposeInMainWorld('webtorrent', {
     deleteMetadata: (torrentFileName, posterFileName) =>
       ipcRenderer.invoke('deleteTorrentMetadata', torrentFileName, posterFileName),
     generatePoster: torrentKey => ipcRenderer.send('wt-generate-torrent-poster', torrentKey),
-    getAudioMetadata: (torrentKey, index) =>
-      ipcRenderer.send('wt-get-audio-metadata', torrentKey, index),
+    // infoHash: for a finished torrent that is switched off, played from disk
+    getAudioMetadata: (torrentKey, index, infoHash) =>
+      ipcRenderer.send('wt-get-audio-metadata', torrentKey, index, infoHash),
     inspectCreateInput: inputPaths => ipcRenderer.invoke('inspectCreateInput', inputPaths),
     onAudioMetadata: callback => on('wt-audio-metadata', callback),
     onDone: callback => on('wt-done', callback),
@@ -139,7 +140,7 @@ contextBridge.exposeInMainWorld('webtorrent', {
       ipcRenderer.send('wt-select-files', torrentKey, selections),
     setGlobalTrackers: trackers => ipcRenderer.send('wt-set-global-trackers', trackers),
     start: (...args) => ipcRenderer.send('wt-start-torrenting', ...args),
-    startServer: (torrentKey, requestId) => ipcRenderer.send('wt-start-server', torrentKey, requestId),
+    startServer: (torrentKey, requestId, infoHash) => ipcRenderer.send('wt-start-server', torrentKey, requestId, infoHash),
     stop: torrentKey => ipcRenderer.send('wt-stop-torrenting', torrentKey),
     stopServer: keepExternal => ipcRenderer.send('wt-stop-server', keepExternal)
   },

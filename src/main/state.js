@@ -3,15 +3,41 @@ const path = require('path')
 
 const config = require('../config')
 
+// Where application-config keeps settings by itself: on Windows, the folder the
+// app is installed in, where 0.27.1 and earlier kept them
+const INSTALL_PATH = path.dirname(appConfig.filePath)
 appConfig.filePath = path.join(config.CONFIG_PATH, 'config.json')
 
 module.exports = {
   load,
   save,
-  defaultExternalPlayer
+  defaultExternalPlayer,
+  copySettings
+}
+
+// Copies settings, saved .torrent files and posters to the folder settings now
+// live in, unless it has settings already. config.json goes last, so a copy
+// that was cut short starts again at the next launch.
+async function copySettings (from, to) {
+  const fs = require('fs/promises')
+  const exists = file => fs.access(file).then(() => true, () => false)
+  if (await exists(path.join(to, 'config.json')) || !(await exists(path.join(from, 'config.json')))) return
+  await fs.mkdir(to, { recursive: true })
+  for (const name of ['Torrents', 'Posters']) {
+    if (await exists(path.join(from, name))) await fs.cp(path.join(from, name), path.join(to, name), { recursive: true })
+  }
+  await fs.copyFile(path.join(from, 'config.json'), path.join(to, 'config.json'))
 }
 
 async function load () {
+  if (process.platform === 'win32' && !config.IS_PORTABLE) {
+    await copySettings(INSTALL_PATH, config.CONFIG_PATH).catch(err => {
+      const { app, dialog } = require('electron')
+      app.whenReady().then(() => dialog.showErrorBox('Settings could not be moved',
+        `${err.message}\n\nYour torrent list and settings are still in ${INSTALL_PATH}, a folder the next update deletes. ` +
+        `To keep them, quit WebTorrent and copy config.json, Torrents and Posters from there to ${config.CONFIG_PATH}.`))
+    })
+  }
   let saved
   try {
     saved = await appConfig.read()
@@ -43,6 +69,8 @@ async function load () {
     saved.prefs[key] ??= 0
     try { bandwidth.toBytes(saved.prefs[key]) } catch { saved.prefs[key] = 0 }
   }
+  // The player sets it as the <video>'s volume, which throws outside 0 to 1
+  if (!(typeof saved.volume === 'number' && saved.volume >= 0 && saved.volume <= 1)) delete saved.volume
   // Tests keep the same prefs on every machine, whatever players it has
   if (!config.IS_TEST) defaultExternalPlayer(saved.prefs)
   return saved

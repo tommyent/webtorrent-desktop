@@ -273,6 +273,58 @@ class PreferencesPage extends React.Component {
     dispatch('updateGlobalTrackers', announceList)
   }
 
+  // A number preference where 0 means no limit, saved when the field is left
+  limitField (key, label, help, max) {
+    return (
+      <label key={key}>
+        {label}
+        <input
+          type='number' min='0' step='any' max={max}
+          aria-describedby={help}
+          defaultValue={this.props.state.saved.prefs[key] || 0}
+          onBlur={e => {
+            if (e.target.value === '') e.target.value = '0'
+            if (e.target.reportValidity()) dispatch('updatePreferences', key, e.target.valueAsNumber)
+          }}
+          onKeyDown={e => { if (e.key === 'Enter') e.target.blur() }}
+        />
+      </label>
+    )
+  }
+
+  // When a finished torrent is switched off by itself: never, at once, or after uploading enough
+  stopSeedingControls () {
+    const mode = this.props.state.saved.prefs.stopSeeding || 'never'
+    return (
+      <Preference>
+        <label className='stop-seeding'>
+          Stop seeding a finished torrent
+          <select
+            aria-describedby='stop-seeding-help'
+            value={mode}
+            onChange={e => dispatch('updatePreferences', 'stopSeeding', e.target.value)}
+          >
+            <option value='never'>Never</option>
+            <option value='done'>As soon as it finishes</option>
+            <option value='uploaded'>After it has uploaded enough</option>
+          </select>
+        </label>
+        {mode === 'uploaded' && (
+          // The same row of two number fields as the bandwidth limits
+          <div className='bandwidth-limits'>
+            {this.limitField('stopSeedingPercent', 'Share of its size (%)', 'stop-seeding-help')}
+            {this.limitField('stopSeedingGB', 'Amount (GB)', 'stop-seeding-help')}
+          </div>
+        )}
+        <p id='stop-seeding-help'>
+          {mode === 'never' && 'Finished torrents keep seeding until you switch them off.'}
+          {mode === 'done' && 'A torrent is switched off when its download finishes. One you switch back on keeps seeding.'}
+          {mode === 'uploaded' && 'A torrent is switched off at whichever limit it reaches first; 0 means no limit. Uploads are counted from this version on. One you switch back on keeps seeding.'}
+        </p>
+      </Preference>
+    )
+  }
+
   render () {
     return (
       <div className='preferences'>
@@ -289,23 +341,13 @@ class PreferencesPage extends React.Component {
         <PreferencesSection title='Torrent bandwidth'>
           <p id='bandwidth-help'>Limits apply across all torrents, including playback. 0 means unlimited. A 100 Mbps internet plan is about 12.5 MB/s.</p>
           <div className='bandwidth-limits'>
-            {['download', 'upload'].map(direction => (
-              <label key={direction}>
-                {direction === 'download' ? 'Download limit (MB/s)' : 'Upload limit (MB/s)'}
-                <input
-                  type='number' min='0' step='any' max={MAX_MB}
-                  aria-describedby='bandwidth-help'
-                  defaultValue={this.props.state.saved.prefs[direction + 'LimitMB'] || 0}
-                  onBlur={e => {
-                    if (e.target.value === '') e.target.value = '0'
-                    if (e.target.reportValidity()) dispatch('updatePreferences', direction + 'LimitMB', e.target.valueAsNumber)
-                  }}
-                  onKeyDown={e => { if (e.key === 'Enter') e.target.blur() }}
-                />
-              </label>
-            ))}
+            {this.limitField('downloadLimitMB', 'Download limit (MB/s)', 'bandwidth-help', MAX_MB)}
+            {this.limitField('uploadLimitMB', 'Upload limit (MB/s)', 'bandwidth-help', MAX_MB)}
           </div>
           <p>Low download limits may cause buffering. Playback priority keeps these limits. The upload limit applies to sharing with torrent peers.</p>
+        </PreferencesSection>
+        <PreferencesSection title='Seeding'>
+          {this.stopSeedingControls()}
         </PreferencesSection>
         <PreferencesSection title='Default torrent app'>
           {this.setDefaultAppButton()}

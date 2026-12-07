@@ -8,16 +8,30 @@ const path = require('path')
 const selected = new Map()
 const destinations = new Set()
 const torrents = new Map()
+// Torrents the engine reported finished, now or (in the saved list) before this
+// launch, each with the folder its files were finished in. Only those play from
+// their files on disk, and a save can't add one: the UI could otherwise have
+// any file read that a torrent's metadata names.
+const finished = new Map()
 let initialPrefs = {}
 
 exports.initialize = saved => {
   initialPrefs = { ...saved.prefs }
-  for (const torrent of saved.torrents || []) exports.recordTorrent(torrent)
+  for (const torrent of saved.torrents || []) {
+    exports.recordTorrent(torrent)
+    // Older saves recorded completion only through status and file modtimes
+    if (torrent.completed ?? (torrent.status === 'seeding' || !!torrent.fileModtimes)) finished.set(torrent.infoHash, torrent.path)
+  }
 }
-exports.recordTorrent = torrent => {
-  if (torrent && torrent.infoHash) torrents.set(torrent.infoHash, structuredClone(torrent))
+// done: the engine's report that every file of the torrent is complete
+exports.recordTorrent = (torrent, done) => {
+  if (!torrent || !torrent.infoHash) return
+  torrents.set(torrent.infoHash, structuredClone(torrent))
+  if (done) finished.set(torrent.infoHash, torrent.path)
 }
 exports.getTorrents = () => [...torrents.values()]
+// Not one re-added into another folder since: its files there aren't verified yet
+exports.isFinished = torrent => finished.has(torrent.infoHash) && finished.get(torrent.infoHash) === torrent.path
 exports.select = (paths, purpose) => {
   if (typeof purpose !== 'string') throw new TypeError('Invalid selection purpose')
   if (!selected.has(purpose)) selected.set(purpose, new Set())
@@ -57,6 +71,7 @@ exports.validateSaved = saved => {
   }
   for (const torrent of saved.torrents) {
     const known = torrents.get(torrent.infoHash)
+    if (!known || !exports.isFinished(known)) torrent.completed = false
     if (!known) {
       if (torrent.path || torrent.files) throw new Error('Unknown torrent data')
       continue

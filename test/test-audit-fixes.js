@@ -86,6 +86,26 @@ async function main () {
   } finally {
     Object.assign(fsSync, realFs)
   }
+
+  // Windows: settings move out of the folder the installer deletes. They are
+  // copied once, with their .torrent files and posters, and never over settings
+  // already in the folder they move to.
+  const { copySettings } = require('../src/main/state')
+  const [from, to] = [path.join(dir, 'install'), path.join(dir, 'roaming', 'WebTorrent')]
+  await fs.mkdir(path.join(from, 'Torrents'), { recursive: true })
+  await fs.mkdir(path.join(from, 'Posters'))
+  await fs.writeFile(path.join(from, 'Torrents', 'a.torrent'), 'torrent')
+  await fs.writeFile(path.join(from, 'Posters', 'a.jpg'), 'poster')
+  await copySettings(from, to)
+  await assert.rejects(fs.access(to), 'nothing to copy: no folder made')
+  await fs.writeFile(path.join(from, 'config.json'), '{"version":"old"}')
+  await copySettings(from, to)
+  assert.deepEqual(await Promise.all(['config.json', 'Torrents/a.torrent', 'Posters/a.jpg'].map(name =>
+    fs.readFile(path.join(to, name), 'utf8'))), ['{"version":"old"}', 'torrent', 'poster'])
+  await fs.writeFile(path.join(to, 'config.json'), '{"version":"current"}')
+  await copySettings(from, to)
+  assert.equal(await fs.readFile(path.join(to, 'config.json'), 'utf8'), '{"version":"current"}', 'not copied twice')
+
   const [subtitle] = await load([file])
   assert.match(Buffer.from(subtitle.buffer.split(',')[1], 'base64').toString(), /WEBVTT/)
   const vtt = path.join(dir, 'sample.vtt')
@@ -194,6 +214,16 @@ async function main () {
   assert.equal(summary.completed, false, 'verified missing data clears completion')
   controller.torrentProgress({ torrents: [{ torrentKey: 1, ready: true, done: true }] })
   assert.equal(summary.completed, true, 'engine completion is retained for paused torrents')
+  // What a torrent has uploaded is totalled across its starts: the engine's
+  // count goes back to zero each time the torrent (or the app) starts again.
+  const tick = uploaded => controller.torrentProgress({ torrents: [{ torrentKey: 1, ready: true, done: true, uploaded }] })
+  for (const uploaded of [0, 100, 250, 250]) tick(uploaded)
+  assert.equal(summary.uploaded, 250)
+  controller.torrentProgress({ torrents: [] }) // switched off
+  for (const uploaded of [0, 40, 300]) tick(uploaded) // switched on again: counted from zero, past the earlier count
+  assert.equal(summary.uploaded, 550)
+  for (const uploaded of [10, 30]) tick(uploaded) // a restart between two reports
+  assert.equal(summary.uploaded, 580)
   const TorrentList = require('../build/renderer/pages/torrent-list-page')
   const list = new TorrentList({ state: { saved: { prefs: { sortByName: false } } } })
   const { renderToStaticMarkup } = require('react-dom/server')
@@ -261,7 +291,7 @@ async function main () {
   const TorrentListController = require('../src/renderer/controllers/torrent-list-controller')
   // Show an addition before the engine replies, then reuse that row on parse.
   // Failed and duplicate additions must not leave a pending row behind.
-  const pendingState = { nextTorrentKey: 1, saved: { prefs: { downloadPath: dir }, torrents: [] } }
+  const pendingState = { nextTorrentKey: 1, saved: { prefs: { downloadPath: dir }, torrents: [] }, location: { url: () => 'home' } }
   const pendingList = new TorrentListController(pendingState)
   const pendingController = new TorrentController(pendingState)
   global.window.webtorrent.torrent.start = () => {}
@@ -353,7 +383,7 @@ async function main () {
       http.get(target, { headers }, res => {
         let body = ''
         res.on('data', chunk => { body += chunk })
-        res.on('end', () => resolve({ status: res.statusCode, body }))
+        res.on('end', () => resolve({ status: res.statusCode, body, headers: res.headers }))
       }).on('error', reject)
     })
     const rawStatus = (port, target) => new Promise((resolve, reject) => {
@@ -379,9 +409,36 @@ async function main () {
     assert.equal((await request(cast.networkURL + '/' + cast.filePaths[0])).status, 200)
     assert.equal(await rawStatus(castPort, 'http://['), 400)
     cast.release()
+
+    // A finished torrent that is switched off is played from its file on disk:
+    // the same URLs, tokens and byte ranges, without the torrent running.
+    const text = await fs.readFile(file, 'utf8')
+    const standIn = (name = path.basename(file)) => ({
+      key: 9, infoHash: 'f'.repeat(40), path: path.dirname(file), disk: true, files: [{ path: name, length: text.length }]
+    })
+    const disk = await streams.grant(standIn())
+    const diskURL = disk.localURL + '/' + disk.filePaths[0]
+    assert.equal(disk.disk, true)
+    const whole = await request(diskURL)
+    assert.deepEqual([whole.status, whole.body], [200, text])
+    const part = await request(diskURL, { Range: 'bytes=1-3' })
+    assert.deepEqual([part.status, part.body, part.headers['content-range']], [206, text.slice(1, 4), `bytes 1-3/${text.length}`])
+    assert.equal((await request(diskURL, { Range: 'bytes=-2' })).body, text.slice(-2))
+    assert.equal((await request(diskURL, { Range: 'bytes=2-' })).body, text.slice(2))
+    assert.equal((await request(diskURL, { Range: `bytes=${text.length}-` })).status, 416)
+    assert.equal((await request(diskURL, { Origin: 'https://hostile.example' })).status, 403)
+    assert.equal((await request(diskURL.split('?')[0])).status, 403)
+    disk.release()
+    assert.equal((await request(diskURL)).status, 403)
+    const gone = await streams.grant(standIn('gone.mp4'))
+    assert.equal((await request(gone.localURL + '/' + gone.filePaths[0])).status, 404, 'a file removed since')
+    gone.release()
+    const diskCast = await streams.cast(standIn(), 0, '127.0.0.1')
+    assert.equal((await request(diskCast.networkURL + '/' + diskCast.filePaths[0])).body, text)
+    diskCast.release()
   } finally {
     await new Promise(resolve => client.destroy(resolve))
   }
-  console.log('Audit regressions passed: subtitles, grants, symlinks, loopback, origins, hosts, tokens, revocation, casting proxy and audio track names')
+  console.log('Audit regressions passed: settings moved once, subtitles, grants, symlinks, loopback, origins, hosts, tokens, revocation, casting proxy, files played from disk and audio track names')
 }
 main().catch(err => { console.error(err); process.exitCode = 1 })
