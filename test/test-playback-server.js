@@ -198,6 +198,6 @@ async function playFromDisk () {
   delete global.document
 }
 
-playFromDisk().then(() => {
+require('./finish')(playFromDisk().then(() => {
   console.log('Playback server regressions passed: ready after Back, late reply, external stream after Back, thumbar flags, hover preview, play from disk, picture in picture')
-}, err => { console.error(err); process.exitCode = 1 })
+}, err => { console.error(err); process.exitCode = 1 }))

@@ -115,5 +115,5 @@ assert.equal(chosen({ externalPlayerPath: '' }, ['/Applications/IINA.app', '/App
 assert.equal(chosen({ externalPlayerPath: '/Applications/mpv.app' }, ['/Applications/IINA.app']), '/Applications/mpv.app')
 assert.equal(chosen({ externalPlayerPath: '' }, ['/Applications/IINA.app'], 'linux'), '')
 
-diskChecks().then(() => console.log('External player regressions passed: completed files, stream release, concurrent players, path containment, Mac apps, exit codes, IINA default'))
-  .catch(err => { console.error(err); process.exitCode = 1 })
+require('./finish')(diskChecks().then(() => console.log('External player regressions passed: completed files, stream release, concurrent players, path containment, Mac apps, exit codes, IINA default'))
+  .catch(err => { console.error(err); process.exitCode = 1 }))

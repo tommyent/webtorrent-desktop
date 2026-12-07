@@ -170,7 +170,7 @@ async function main () {
   console.log('Dependency patches passed: metadata after destroy, NAT-PMP error without a request, Windows zip without an old zip, Chromecast names and group ports, cast messages without code generation, ambiguous targets refused')
 }
 
-main().catch(err => {
+require('./finish')(main().catch(err => {
   console.error(err)
   process.exitCode = 1
-})
+}))

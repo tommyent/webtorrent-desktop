@@ -441,4 +441,4 @@ async function main () {
   }
   console.log('Audit regressions passed: settings moved once, subtitles, grants, symlinks, loopback, origins, hosts, tokens, revocation, casting proxy, files played from disk and audio track names')
 }
-main().catch(err => { console.error(err); process.exitCode = 1 })
+require('./finish')(main().catch(err => { console.error(err); process.exitCode = 1 }))

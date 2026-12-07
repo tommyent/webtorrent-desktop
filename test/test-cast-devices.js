@@ -150,8 +150,8 @@ async function main () {
   process.exit(0)
 }
 
-main().catch(err => {
+require('./finish')(main().catch(err => {
   console.log = log
   console.error(err)
   process.exit(1)
-})
+}))

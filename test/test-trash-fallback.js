@@ -115,4 +115,4 @@ async function main () {
   console.log('Trash fallback passed: native confirmation, Cancel, permanent deletion, partial Trash success, unrelated files, symlinks and deletion failures')
 }
 
-main().catch(err => { console.error(err); process.exitCode = 1 })
+require('./finish')(main().catch(err => { console.error(err); process.exitCode = 1 }))

@@ -417,7 +417,7 @@ async function main () {
   console.log('List action regressions passed: switch during path check, on/off/on, pause all, missing folder and its return, multi-remove, restart before parse, checked rows that leave, fast resume, poster on done, periodic map save, add during playback, search, stop seeding')
 }
 
-main().catch(err => {
+require('./finish')(main().catch(err => {
   console.error(err)
   process.exitCode = 1
-})
+}))

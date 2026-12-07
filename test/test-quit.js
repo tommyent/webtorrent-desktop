@@ -65,4 +65,4 @@ async function main () {
   assert.equal(requestQuit(), false, 'the acknowledged snapshot allows exit')
 }
 
-main().catch(err => { console.error(err); process.exitCode = 1 })
+require('./finish')(main().catch(err => { console.error(err); process.exitCode = 1 }))

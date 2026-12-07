@@ -14,4 +14,4 @@ async function main () {
     err => err ? reject(err) : resolve())), /20 MiB/)
   console.log('Poster selection and size limits passed')
 }
-main().catch(err => { console.error(err); process.exitCode = 1 })
+require('./finish')(main().catch(err => { console.error(err); process.exitCode = 1 }))

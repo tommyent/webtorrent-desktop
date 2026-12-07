@@ -236,7 +236,7 @@ function uiChecks () {
   assert.equal(getDockProgress(dockTorrents), -1, 'Dock clears when the last download is paused')
 }
 
-main().catch(err => {
+require('./finish')(main().catch(err => {
   console.error(err)
   process.exit(1)
-})
+}))

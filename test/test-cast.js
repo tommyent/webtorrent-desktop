@@ -246,8 +246,8 @@ async function main () {
 
   console.log('Cast regressions passed: close while connecting, next track, queued track changes, stop, connect timeout, unanswered stop, synchronous connect, racing starts, recast after Back, recast with late delivery, groups on one host')
 }
-main().catch(err => {
+require('./finish')(main().catch(err => {
   if (engine?.activeSession) engine.stop({ sessionId: engine.activeSession.sessionId })
   console.error(err)
   process.exitCode = 1
-})
+}))

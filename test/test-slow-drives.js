@@ -349,7 +349,7 @@ async function main () {
   console.log('Slow drive regressions passed: path helpers, resume after quit, manual pause, folder check, row status, late poster, watch folder, external player, removal boxes, update notice, sort orders')
 }
 
-main().catch(err => {
+require('./finish')(main().catch(err => {
   console.error(err)
   process.exitCode = 1
-})
+}))
