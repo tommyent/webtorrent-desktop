@@ -371,6 +371,19 @@ table {
   margin-left: 78px;
 }
 
+/* The narrowest Mac window: beside the removal buttons, the open search field gets the room of an unusable Back or Forward */
+@media (max-width: 480px) {
+  .app.is-darwin .header:has(.remove-selected):has(.torrent-search:focus-within) .nav.left .disabled,
+  .app.is-darwin .header:has(.remove-selected):has(.torrent-search input:not(:placeholder-shown)) .nav.left .disabled {
+    display: none;
+  }
+
+  /* Clear of the window's own buttons once nothing stands between them */
+  .app.is-darwin .header .select-all {
+    margin-left: 10px;
+  }
+}
+
 .header .back,
 .header .forward {
   font-size: 30px;

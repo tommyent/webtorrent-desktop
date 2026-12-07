@@ -305,7 +305,8 @@ async function main () {
     await removal.focus()
     await removal.press('Space')
     assert.equal(await removal.getAttribute('aria-checked'), 'true', 'keyboard selection works')
-    await listSort.focus()
+    // Not the sort menu: a window this narrow hides it while a selection shows its buttons
+    await page.locator('.header .add').focus()
     assert.equal(await opacity(), '1', 'checked removal box stays visible outside its row')
     await page.getByRole('button', { name: 'Remove 1 selected torrents', exact: true }).press('Enter')
     await page.getByRole('button', { name: 'Cancel', exact: true }).press('Enter')
@@ -323,6 +324,17 @@ async function main () {
     await page.waitForFunction(hash => window.state.saved.torrents[0].infoHash === hash, browserHash)
     const firstName = page.locator('.torrent .name').first()
     assert.equal(await firstName.textContent(), 'First browser torrent')
+    // "/" puts the cursor in the search field, which filters the list; Esc clears it
+    const listed = await page.locator('.torrent .name').count()
+    await page.locator('.header .add').focus()
+    await page.keyboard.press('/')
+    await page.keyboard.type('monitor')
+    await page.waitForFunction(() => document.querySelectorAll('.torrent .name').length === 1)
+    assert.equal(await firstName.textContent(), 'monitor-test.mp4')
+    // Esc is a menu shortcut, which keys sent to the page don't reach: this is what it calls
+    await page.evaluate(() => window.dispatch('escapeBack'))
+    await page.waitForFunction(n => document.querySelectorAll('.torrent .name').length === n, listed)
+    assert(listed > 1, 'the search had something to hide')
     const sort = page.getByRole('navigation').getByRole('combobox', { name: 'Sort torrents', exact: true })
     await sort.selectOption('completed')
     assert.equal(await firstName.textContent(), 'monitor-test.mp4')
