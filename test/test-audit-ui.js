@@ -9,7 +9,7 @@ async function main () {
   const executablePath = process.argv[2]
   const launchOptions = {
     executablePath,
-    args: executablePath ? ['--test'] : [path.join(__dirname, '..'), '--test'],
+    args: executablePath ? ['--test', '--mute-audio'] : [path.join(__dirname, '..'), '--test', '--mute-audio'],
     env: { ...process.env, NODE_ENV: 'test' }
   }
   const app = await electron.launch(launchOptions)

@@ -15,6 +15,7 @@ test('app runs', function (t) {
   setup.waitForLoad(app, t)
     .then(() => setup.screenshotCreateOrCompare(app, t, 'app-basic', '.header'))
     .then(async () => {
+      t.ok(await app.electronApp.evaluate(({ app }) => app.commandLine.hasSwitch('mute-audio')), 'the test app is muted')
       const globals = await app.page.evaluate(() => {
         const unsubscribe = window.webtorrent.app.onLog(() => {})
         const result = {
