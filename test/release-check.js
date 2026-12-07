@@ -12,6 +12,7 @@
 // Screenshots go to OUT, or to a folder in the system's temp folder.
 //
 // Each step prints what the app shows. A line that starts with FAIL is a failed check, and the exit code is 1.
+// An indented line says how long the step waited for something; "NOT" in it means the wait ran out.
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -43,6 +44,21 @@ const check = (ok, what) => {
   console.log((ok ? 'ok   ' : 'FAIL ') + what)
   if (!ok) process.exitCode = 1
 }
+const waited = (what, start, ok) => {
+  console.log('     ' + (ok ? '' : 'NOT ') + what + ' after ' + ((Date.now() - start) / 1000).toFixed(1) + ' s')
+}
+// Waits until fn(arg) is true in the page and the page has drawn it, up to `ms`
+const until = async (main, what, ms, fn, arg) => {
+  const start = Date.now()
+  const ok = await main.waitForFunction(fn, arg, { timeout: ms, polling: 100 }).then(() => true, () => false)
+  await main.evaluate(() => new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))))
+  waited(what, start, ok)
+}
+const shown = async (locator, what) => {
+  const start = Date.now()
+  waited(what, start, await locator.waitFor({ timeout: 5000 }).then(() => true, () => false))
+}
+const rowCount = n => document.querySelectorAll('.torrent .name').length === n
 const play = async (main, name) => {
   const row = main.locator('.torrent', { hasText: name })
   await row.hover()
@@ -51,15 +67,15 @@ const play = async (main, name) => {
 const back = async main => {
   await main.mouse.move(300, 200)
   await main.click('.header .back')
-  await sleep(1200)
+  await until(main, 'the list is back', 5000, () => document.querySelector('.app').className.includes('view-home'))
 }
 // Waits until the media's clock has moved on from `from`, up to `seconds`
 const advances = async (main, from, seconds) => {
-  for (let i = 0; i < seconds; i++) {
-    await sleep(1000)
-    const m = await media(main)
-    if (m && !m.error && m.time > from + 1) return m
-  }
+  await main.waitForFunction(from => {
+    const m = document.querySelector('.letterbox > video, .letterbox > audio')
+    // Rounded as media() reports it: the checks compare that figure, and 1.04 s reads there as 1
+    return m && (m.error || +m.currentTime.toFixed(1) > from + 1)
+  }, from, { timeout: seconds * 1000, polling: 200 }).catch(() => {})
   return media(main)
 }
 
@@ -82,18 +98,21 @@ const steps = {
     await main.evaluate(() => document.activeElement.blur())
     await main.keyboard.press('/')
     await main.keyboard.type('sintel')
-    await sleep(400)
+    await until(main, 'one row left', 3000, rowCount, 1)
     const found = await names(main)
     check(found.length === 1 && found[0] === 'Sintel', '"/" then "sintel" leaves one row: ' + JSON.stringify(found))
     await main.fill('.torrent-search input', 'laundromat 1080p')
-    await sleep(400)
+    await until(main, 'the row changed', 3000, () => {
+      const n = [...document.querySelectorAll('.torrent .name')]
+      return n.length === 1 && n[0].textContent.includes('Cosmos')
+    })
     console.log('a file name ("laundromat 1080p"):', JSON.stringify(await names(main)))
     await main.screenshot({ path: out('search.png') })
     await main.fill('.torrent-search input', 'zzzz')
-    await sleep(400)
+    await until(main, 'no rows', 3000, rowCount, 0)
     console.log('no match:', JSON.stringify(await names(main)), '|', JSON.stringify(await main.evaluate(() => [...document.querySelectorAll('.torrent-list p')].map(p => p.innerText))))
     await main.fill('.torrent-search input', '')
-    await sleep(400)
+    await until(main, 'all rows back', 3000, rowCount, all)
     check((await names(main)).length === all, 'cleared: all ' + all + ' rows back')
   },
 
@@ -117,20 +136,21 @@ const steps = {
 
     await main.mouse.move(300, 300)
     await main.click('.player .controls .picture-in-picture')
-    await sleep(1500)
+    await until(main, 'in picture in picture', 5000, () => !!document.pictureInPictureElement)
     m = await media(main)
     check(m.pip, 'the button puts it in picture in picture: ' + JSON.stringify(m))
     await main.screenshot({ path: out('pip.png') })
     await main.keyboard.press('i')
-    await sleep(1500)
+    await until(main, 'out of picture in picture', 5000, () => !document.pictureInPictureElement)
     m = await media(main)
     check(!m.pip, 'the I key brings it back: pip=' + m.pip)
 
+    const loud = m.volume
     for (let i = 0; i < 4; i++) await main.keyboard.press('ArrowDown')
-    await sleep(500)
+    await until(main, 'the volume is four steps down', 2000, loud => document.querySelector('.letterbox > video').volume <= Math.max(0, loud - 0.4) + 0.01, loud)
     console.log('volume after four Down presses:', (await media(main)).volume)
     await main.keyboard.press('k')
-    await sleep(500)
+    await until(main, 'paused', 2000, () => document.querySelector('.letterbox > video').paused)
     console.log('paused at:', JSON.stringify(await media(main)))
     await back(main)
     console.log('after Back:', await main.evaluate(() => document.querySelector('.app').className), '|', await rowInfo(main, name))
@@ -140,16 +160,19 @@ const steps = {
   async seeding (main, name) {
     console.log('before:', await rowInfo(main, name))
     await main.evaluate(() => window.dispatch('preferences'))
-    await sleep(1200)
     const section = main.locator('.preferences-section', { hasText: 'Seeding' }).last()
+    await shown(section, 'Preferences is open')
     await section.scrollIntoViewIfNeeded()
     console.log('Preferences, Seeding:', (await section.innerText()).replace(/\n+/g, ' / '))
     await section.locator('select').selectOption('done')
-    await sleep(500)
+    await until(main, 'the rule is saved', 3000, () => window.state.saved.prefs.stopSeeding === 'done')
     console.log('set to:', (await section.innerText()).replace(/\n+/g, ' / '))
     await main.screenshot({ path: out('seeding-prefs.png') })
     await back(main)
-    await sleep(7000)
+    await until(main, 'switched off', 8000, name => {
+      const r = [...document.querySelectorAll('.torrent')].find(t => t.querySelector('.name').textContent.includes(name))
+      return r && r.querySelector('.torrent-switch').getAttribute('aria-checked') === 'false'
+    }, name)
     const after = await rowInfo(main, name)
     check(after.startsWith('off'), 'a finished torrent is switched off within 8 s: ' + after)
 
@@ -157,9 +180,9 @@ const steps = {
     const m = await advances(main, 0, 20)
     check(m && m.time > 1 && !m.error, 'it plays from the downloaded file: ' + JSON.stringify(m))
     await back(main)
-    await sleep(5000)
+    await sleep(5000) // a real pause: the check is that nothing changes in this time
     const still = await rowInfo(main, name)
-    check(still.startsWith('off'), 'and is still switched off 6 s after Back: ' + still)
+    check(still.startsWith('off'), 'and is still switched off 5 s after Back: ' + still)
   },
 
   // Download for a while, then remove the torrent with its data ("now": remove it as it stands)
@@ -184,7 +207,7 @@ const steps = {
     console.log('dialog:', (await main.locator('.modal').innerText()).replace(/\n+/g, ' / '))
     await main.screenshot({ path: out('remove-dialog.png') })
     await main.click('.modal .control.ok')
-    await sleep(2500)
+    await until(main, 'the row is gone', 5000, name => ![...document.querySelectorAll('.torrent .name')].some(e => e.textContent.includes(name)), name)
     check(!(await names(main)).some(n => n.includes(name)), 'the row is gone: ' + JSON.stringify(await names(main)))
   },
 
@@ -193,7 +216,10 @@ const steps = {
     console.log('view:', await main.evaluate(() => document.querySelector('.app').className))
     await main.locator('button', { hasText: /create torrent/i }).first().click()
     await main.locator('.torrent', { hasText: name }).waitFor({ timeout: 20000 })
-    await sleep(3000)
+    await until(main, 'the row shows 100%', 10000, name => {
+      const r = [...document.querySelectorAll('.torrent')].find(t => t.querySelector('.name').textContent.includes(name))
+      return r && /100%/.test(r.querySelector('.metadata').innerText)
+    }, name)
     const info = await rowInfo(main, name)
     check(/100%/.test(info), 'created, at 100%: ' + info)
     await main.screenshot({ path: out('created.png') })
@@ -202,10 +228,10 @@ const steps = {
   // Preferences > Seeding: set the rule (never, done, uploaded)
   async rule (main, value) {
     await main.evaluate(() => window.dispatch('preferences'))
-    await sleep(1200)
     const section = main.locator('.preferences-section', { hasText: 'Seeding' }).last()
+    await shown(section, 'Preferences is open')
     await section.locator('select').selectOption(value)
-    await sleep(500)
+    await until(main, 'the rule is saved', 3000, value => window.state.saved.prefs.stopSeeding === value, value)
     console.log('Seeding:', (await section.innerText()).replace(/\n+/g, ' / '))
     await back(main)
   },
@@ -216,7 +242,7 @@ const steps = {
     await advances(main, 0, 20)
     for (let i = 0; i < 20; i++) await main.keyboard.press('ArrowDown')
     for (let i = 0; i < 4; i++) await main.keyboard.press('ArrowUp')
-    await sleep(500)
+    await until(main, 'the volume is 0.4', 2000, () => Math.abs(document.querySelector('.letterbox > video, .letterbox > audio').volume - 0.4) < 0.01)
     console.log('volume set:', (await media(main)).volume)
     await back(main)
     console.log('saved:', await main.evaluate(() => window.state.saved.volume))
