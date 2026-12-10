@@ -39,7 +39,7 @@
     "cross-zip": "^4.0.1",
     "depcheck": "1.4.7",
     "drag-drop": "7.2.0",
-    "electron": "45.6.1",
+    "electron": "45.7.0",
     "electron-winstaller": "5.4.4",
     "esbuild": "^0.28.1",
     "fn-getter": "1.0.0",
@@ -80,7 +80,7 @@
       "node-fetch": "^2.6.13"
     },
     "plist": "3.1.1",
-    "protobufjs": "8.7.1",
+    "protobufjs": "8.8.1",
     "xml2js": "^0.6.2",
     "trim-newlines": "3.0.1",
     "ip": "npm:@bybrave/ip2@3.0.0"
