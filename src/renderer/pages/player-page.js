@@ -495,6 +495,7 @@ function renderCastScreen (state) {
   let castStatus
   if (isCast && isStarting) castStatus = 'Connecting to ' + castName + '…'
   else if (isCast && !isStarting) castStatus = 'Connected to ' + castName
+  else if (state.playing.location === 'external' && state.playing.mediaError) castStatus = state.playing.mediaError
   else castStatus = ''
 
   const prog = liveProgress(state.getPlayingTorrentSummary())
@@ -751,18 +752,33 @@ function renderPlayerControls (state) {
         library_music
       </button>
     ))
-    if (state.playing.location === 'local' && document.pictureInPictureEnabled) {
+    if (state.playing.location === 'local') {
+      const externalName = state.getExternalPlayerName ? state.getExternalPlayerName() : 'external player'
+      if (document.pictureInPictureEnabled) {
+        elements.push((
+          <button
+            type='button'
+            key='picture-in-picture'
+            className={'icon picture-in-picture float-right ' + (document.pictureInPictureElement ? 'active' : '')}
+            onClick={dispatcher('togglePictureInPicture')}
+            aria-label='Picture in picture'
+            aria-pressed={!!document.pictureInPictureElement}
+            title='Picture in picture (I)'
+          >
+            picture_in_picture_alt
+          </button>
+        ))
+      }
       elements.push((
         <button
           type='button'
-          key='picture-in-picture'
-          className={'icon picture-in-picture float-right ' + (document.pictureInPictureElement ? 'active' : '')}
-          onClick={dispatcher('togglePictureInPicture')}
-          aria-label='Picture in picture'
-          aria-pressed={!!document.pictureInPictureElement}
-          title='Picture in picture (I)'
+          key='open-external'
+          className='icon open-external float-right'
+          onClick={dispatcher('openExternalPlayer')}
+          aria-label={'Open in ' + externalName}
+          title={'Open in ' + externalName}
         >
-          picture_in_picture_alt
+          open_in_new
         </button>
       ))
     }

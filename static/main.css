@@ -975,7 +975,8 @@ body.drag .app::after {
 }
 
 .player .controls .icon.multi-audio,
-.player .controls .icon.picture-in-picture {
+.player .controls .icon.picture-in-picture,
+.player .controls .icon.open-external {
   font-size: 26px;
   margin-top: 6px;
 }

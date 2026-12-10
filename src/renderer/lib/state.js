@@ -62,6 +62,7 @@ function getDefaultPlayState () {
     fileName: null,
     location: 'local',
     type: null,
+    mediaError: null,
     currentTime: 0,
     duration: 1,
     isReady: false,

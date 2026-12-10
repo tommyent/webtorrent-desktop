@@ -12,6 +12,7 @@ module.exports = {
   load,
   save,
   defaultExternalPlayer,
+  findFallbackPlayer,
   copySettings
 }
 
@@ -76,14 +77,64 @@ async function load () {
   return saved
 }
 
-// With no player chosen, files the built-in player can't handle (e.g. Dolby
-// audio) go to VLC. If VLC isn't installed but IINA is, use IINA instead.
-// Set here, at load, so it counts as the trusted starting value.
-function defaultExternalPlayer (prefs, exists = require('fs').existsSync, platform = process.platform) {
-  if (platform !== 'darwin' || prefs.externalPlayerPath) return
-  if (!exists('/Applications/VLC.app') && exists('/Applications/IINA.app')) {
-    prefs.externalPlayerPath = '/Applications/IINA.app'
+function findInPath (names, exists, platform, env) {
+  const pathApi = platform === 'win32' ? path.win32 : path.posix
+  const sep = platform === 'win32' ? ';' : ':'
+  const dirs = (env.PATH || env.Path || '').split(sep).filter(Boolean)
+  for (const dir of dirs) {
+    for (const name of names) {
+      const candidate = pathApi.join(dir, name)
+      if (exists(candidate)) return candidate
+    }
   }
+  return ''
+}
+
+function hasVlc (exists, platform, env) {
+  if (platform === 'darwin') return exists('/Applications/VLC.app')
+  if (platform === 'win32') {
+    const candidates = [
+      env.ProgramFiles && path.win32.join(env.ProgramFiles, 'VideoLAN', 'VLC', 'vlc.exe'),
+      env['ProgramFiles(x86)'] && path.win32.join(env['ProgramFiles(x86)'], 'VideoLAN', 'VLC', 'vlc.exe'),
+      'C:\\Program Files\\VideoLAN\\VLC\\vlc.exe',
+      'C:\\Program Files (x86)\\VideoLAN\\VLC\\vlc.exe'
+    ].filter(Boolean)
+    return candidates.some(exists) || !!findInPath(['vlc.exe'], exists, platform, env)
+  }
+  return ['/usr/bin/vlc', '/usr/local/bin/vlc', '/snap/bin/vlc'].some(exists) ||
+    !!findInPath(['vlc'], exists, platform, env)
+}
+
+function findFallbackPlayer (exists = require('fs').existsSync, platform = process.platform, env = process.env) {
+  if (platform === 'darwin') {
+    const candidates = [
+      '/Applications/IINA.app',
+      '/Applications/mpv.app',
+      '/opt/homebrew/bin/mpv',
+      '/usr/local/bin/mpv'
+    ]
+    return candidates.find(exists) || findInPath(['mpv'], exists, platform, env)
+  }
+  if (platform === 'win32') {
+    const candidates = [
+      env.LOCALAPPDATA && path.win32.join(env.LOCALAPPDATA, 'Programs', 'mpv', 'mpv.exe'),
+      env.ProgramFiles && path.win32.join(env.ProgramFiles, 'mpv', 'mpv.exe'),
+      env.ProgramData && path.win32.join(env.ProgramData, 'chocolatey', 'bin', 'mpv.exe'),
+      env.USERPROFILE && path.win32.join(env.USERPROFILE, 'scoop', 'shims', 'mpv.exe')
+    ].filter(Boolean)
+    return candidates.find(exists) || findInPath(['mpv.exe'], exists, platform, env)
+  }
+  return ['/usr/bin/mpv', '/usr/local/bin/mpv', '/snap/bin/mpv'].find(exists) ||
+    findInPath(['mpv'], exists, platform, env)
+}
+
+// With no player chosen, files the built-in player can't handle (e.g. Dolby
+// audio) go to VLC. If VLC isn't installed, fall back to IINA (Mac) or mpv.
+// Set here, at load, so it counts as the trusted starting value.
+function defaultExternalPlayer (prefs, exists = require('fs').existsSync, platform = process.platform, env = process.env) {
+  if (prefs.externalPlayerPath || hasVlc(exists, platform, env)) return
+  const fallback = findFallbackPlayer(exists, platform, env)
+  if (fallback) prefs.externalPlayerPath = fallback
 }
 
 async function save (saved) {

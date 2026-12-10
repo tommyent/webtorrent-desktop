@@ -424,15 +424,17 @@ function init () {
    * External Media Player
    */
 
-  ipcMain.on('checkForExternalPlayer', (e, path) => {
+  ipcMain.on('checkForExternalPlayer', () => {
     const externalPlayer = require('./external-player')
+    const saved = modules.stateStore && modules.stateStore.getSaved()
+    const playerPath = (saved && saved.prefs && saved.prefs.externalPlayerPath) || null
 
-    externalPlayer.checkInstall(path, err => {
+    externalPlayer.checkInstall(playerPath, err => {
       windows.main.send('checkForExternalPlayer', !err)
     })
   })
 
-  ipcMain.on('openExternalPlayer', (e, filePath, mediaURL, title) => {
+  ipcMain.on('openExternalPlayer', (e, filePath, mediaURL, title, startTime) => {
     const url = new URL(mediaURL)
     if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.searchParams.get('token')) {
       throw new TypeError('Invalid external playback URL')
@@ -443,15 +445,19 @@ function init () {
 
     // Never spawn a renderer-named binary: the process image comes only from
     // the user's configured player path in the authoritative saved state (or
-    // null, which falls back to VLC auto-detect). The renderer still supplies
-    // the media URL and title, which are args to that player, not an executable.
+    // null, which falls back to VLC/IINA/mpv auto-detect). The renderer still
+    // supplies the media URL, title, and start position as arguments.
     const saved = modules.stateStore && modules.stateStore.getSaved()
     const playerPath = (saved && saved.prefs && saved.prefs.externalPlayerPath) || null
+    const safeTitle = typeof title === 'string' ? title : ''
+    const start = typeof startTime === 'number' && Number.isFinite(startTime) && startTime > 0
+      ? Math.floor(startTime)
+      : 0
 
     menu.togglePlaybackControls(false)
     shortcuts.disable()
     thumbar.disable()
-    externalPlayer.spawn(playerPath, mediaURL, title, saved)
+    externalPlayer.spawn(playerPath, mediaURL, safeTitle, saved, start)
   })
 
   ipcMain.on('quitExternalPlayer', () => {

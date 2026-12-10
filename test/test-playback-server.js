@@ -78,15 +78,71 @@ serverRunning()
 assert.deepEqual(opened, [], 'abandoned external playback opens nothing')
 
 state.playing.fileIndex = 0
+state.playing.currentTime = 73.9
 state.server = { ...reply(a, 1), filePaths: ['a.mp4?token=kept'], token: 'kept' }
 media.openExternalPlayer()
 assert.equal(state.playing.externalPlayerOpened, true)
 assert.equal(state.playing.externalPlayerToken, 'kept')
+assert.equal(opened.at(-1)[3], 73, 'external handoff passes floored playback position')
 playback.closePlayer()
 assert.equal(stopped.at(-1), true, 'Back after external launch keeps its stream')
 assert.equal(Object.keys(state.externalStreams)[0], 'kept', 'and the stop-seeding limit knows its torrent is still streamed')
 assert.deepEqual(quit, [], 'Back leaves the external player running')
 
+// Auto-handoff on unsupported media codec when an external player is installed; modal when not.
+async function mediaErrorChecks () {
+  const settle = () => new Promise(resolve => setImmediate(resolve))
+  let urlName = 'player'
+  state.location = { url: () => urlName }
+  state.modal = null
+  state.playing = Object.assign(State.getDefaultPlayState(), {
+    type: 'video', location: 'local', infoHash: a.infoHash, fileIndex: 0, jumpToTime: 18.4
+  })
+  state.server = { ...reply(a, 1), filePaths: ['a.mp4?token=auto'], token: 'auto' }
+  const openedBefore = opened.length
+  let checkCalls = 0
+  window.webtorrent.externalPlayer.check = () => {
+    checkCalls++
+    return Promise.resolve(true)
+  }
+  media.mediaError('Audio codec unsupported')
+  // Second synchronous mediaError (e.g. both video & audio unsupported) is ignored
+  media.mediaError('Video codec unsupported')
+  await settle()
+  assert.equal(checkCalls, 1, 'duplicate mediaError does not check twice')
+  assert.equal(state.modal, null, 'auto-handoff skips unsupported-media modal')
+  assert.equal(state.playing.location, 'external')
+  assert.equal(state.playing.mediaError, 'Audio codec unsupported')
+  assert.equal(opened.length, openedBefore + 1)
+  assert.equal(opened.at(-1)[3], 18, 'auto-handoff carries resume jumpToTime')
+
+  // If launch fails later with no modal open, externalPlayerNotFound shows the modal
+  media.externalPlayerNotFound()
+  assert.equal(state.modal.id, 'unsupported-media-modal')
+  assert.equal(state.modal.externalPlayerNotFound, true)
+  assert.equal(state.modal.error, 'Audio codec unsupported')
+
+  // With no external player installed, mediaError opens the install modal
+  state.modal = null
+  state.playing = Object.assign(State.getDefaultPlayState(), { type: 'video', location: 'local', infoHash: a.infoHash, fileIndex: 0 })
+  window.webtorrent.externalPlayer.check = () => Promise.resolve(false)
+  media.mediaError('Video codec unsupported')
+  await settle()
+  assert.equal(state.modal.id, 'unsupported-media-modal')
+  assert.equal(state.modal.externalPlayerInstalled, false)
+
+  // Leaving the player while check is pending cancels auto-handoff
+  state.modal = null
+  state.playing = Object.assign(State.getDefaultPlayState(), { type: 'video', location: 'local', infoHash: a.infoHash, fileIndex: 0 })
+  let resolveCheck
+  window.webtorrent.externalPlayer.check = () => new Promise(resolve => { resolveCheck = resolve })
+  const openedBeforeCancel = opened.length
+  media.mediaError('Audio codec unsupported')
+  urlName = 'home'
+  resolveCheck(true)
+  await settle()
+  assert.equal(opened.length, openedBeforeCancel, 'leaving player cancels pending auto-handoff')
+}
 // Windows taskbar toolbar buttons map (hasNext, hasPrevious) in the same order as menu.
 const thumbarButtons = []
 const windowsFile = require.resolve('../src/main/windows')
@@ -118,7 +174,8 @@ const previewState = (type, location, previewXCoord) => {
     devices: { items: [] },
     server: { localURL: 'http://127.0.0.1:1/webtorrent/' + a.infoHash, filePaths: ['a.mp4?token=t'] },
     getPlayingTorrentSummary: () => summary,
-    getPlayingFileSummary: () => summary.files[0]
+    getPlayingFileSummary: () => summary.files[0],
+    getExternalPlayerName: () => 'mpv'
   }
 }
 global.window.Image = function () {}
@@ -127,9 +184,11 @@ try {
   for (const [type, location] of [['audio', 'local'], ['video', 'chromecast'], ['video', 'local']]) {
     const markup = renderToStaticMarkup(new Player({ state: previewState(type, location, null) }).render())
     assert.equal(markup.includes('id="preview"'), false, `no preview video for ${type}/${location}`)
+    assert.equal(markup.includes('open-external'), type === 'video' && location === 'local', `open-external button only for local video (${type}/${location})`)
   }
   const hovered = renderToStaticMarkup(new Player({ state: previewState('video', 'local', 120) }).render())
   assert.ok(hovered.includes('id="preview"'), 'hovered local video mounts preview')
+  assert.ok(hovered.includes('aria-label="Open in mpv"'), 'open-external button names configured player')
   assert.ok(hovered.includes('http://127.0.0.1:1/webtorrent/' + a.infoHash + '/a.mp4?token=t'))
 } finally {
   delete global.document
@@ -198,6 +257,6 @@ async function playFromDisk () {
   delete global.document
 }
 
-require('./finish')(playFromDisk().then(() => {
-  console.log('Playback server regressions passed: ready after Back, late reply, external stream after Back, thumbar flags, hover preview, play from disk, picture in picture')
+require('./finish')(mediaErrorChecks().then(playFromDisk).then(() => {
+  console.log('Playback server regressions passed: ready after Back, late reply, external stream after Back, auto-handoff, thumbar flags, hover preview, external button, play from disk, picture in picture')
 }, err => { console.error(err); process.exitCode = 1 }))

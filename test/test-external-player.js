@@ -19,8 +19,9 @@ stub('windows', {
   main: { dispatch: (...args) => dispatched.push(args) },
   webtorrent: { send: (...args) => released.push(args) }
 })
+let vlcStub = cb => cb(null, '/usr/bin/vlc')
 const vlcFile = require.resolve('vlc-command')
-require.cache[vlcFile] = { id: vlcFile, filename: vlcFile, loaded: true, exports: cb => cb(null, '/usr/bin/vlc') }
+require.cache[vlcFile] = { id: vlcFile, filename: vlcFile, loaded: true, exports: cb => vlcStub(cb) }
 const spawned = []
 cp.spawn = (command, args) => {
   const proc = new EventEmitter()
@@ -43,15 +44,35 @@ app.proc.emit('close', 0)
 assert.deepEqual(dispatched, [['externalPlayerExited', 'first', 0]], 'player exit identifies its stream')
 assert.deepEqual(released, [['wt-release-external-server', 'first']])
 
-externalPlayer.spawn('/usr/local/bin/mpv', url, 'A')
-assert.deepEqual(spawned.at(-1), { command: '/usr/local/bin/mpv', args: [url], proc: spawned.at(-1).proc })
+// mpv receives title, floored start time, and `--` before the source
+externalPlayer.spawn('/usr/local/bin/mpv', url, 'A', null, 95.8)
+assert.deepEqual(spawned.at(-1), {
+  command: '/usr/local/bin/mpv',
+  args: ['--force-media-title=A', '--start=95', '--', url],
+  proc: spawned.at(-1).proc
+})
 spawned.at(-1).proc.emit('close', 1)
 assert.deepEqual(dispatched.at(-1), ['externalPlayerExited', 'first', 1])
 
-// Auto-detected VLC gets raw --meta-title without shell-style quotes
-externalPlayer.spawn(null, url, 'My "Film"')
+// Unknown binaries still receive only the source URL
+externalPlayer.spawn('/usr/local/bin/custom-player', url, 'A', null, 30)
+assert.deepEqual(spawned.at(-1), { command: '/usr/local/bin/custom-player', args: [url], proc: spawned.at(-1).proc })
+spawned.at(-1).proc.emit('close', 0)
+
+// Spawn errors release the stream and report failure once even if close follows
+const releasedBeforeError = released.length
+const dispatchedBeforeError = dispatched.length
+externalPlayer.spawn('/usr/local/bin/missing-player', url, 'A')
+const broken = spawned.at(-1).proc
+broken.emit('error', new Error('ENOENT'))
+broken.emit('close', 1)
+assert.deepEqual(released.slice(releasedBeforeError), [['wt-release-external-server', 'first']])
+assert.deepEqual(dispatched.slice(dispatchedBeforeError), [['externalPlayerExited', 'first', 1]])
+
+// Auto-detected VLC gets raw --meta-title and optional --start-time without shell quotes
+externalPlayer.spawn(null, url, 'My "Film"', null, 42.3)
 assert.deepEqual(spawned.at(-1).command, '/usr/bin/vlc')
-assert.deepEqual(spawned.at(-1).args, ['--play-and-exit', '--quiet', '--meta-title=My "Film"', url])
+assert.deepEqual(spawned.at(-1).args, ['--play-and-exit', '--quiet', '--meta-title=My "Film"', '--start-time=42', url])
 spawned.at(-1).proc.emit('close', 0)
 
 const secondURL = 'http://127.0.0.1:9/webtorrent/abc/b.mp4?token=second'
@@ -103,17 +124,46 @@ async function diskChecks () {
   }
 }
 
-// No player chosen: IINA becomes the default only on a Mac with IINA and without VLC.
-const { defaultExternalPlayer } = require('../src/main/state')
+// No player chosen: VLC stays the default when present; otherwise IINA (Mac) or mpv is picked.
+const stateMain = require('../src/main/state')
+const { defaultExternalPlayer } = stateMain
 const installed = apps => file => apps.includes(file)
-const chosen = (prefs, apps, platform = 'darwin') => {
-  defaultExternalPlayer(prefs, installed(apps), platform)
+const chosen = (prefs, apps, platform = 'darwin', env = {}) => {
+  defaultExternalPlayer(prefs, installed(apps), platform, env)
   return prefs.externalPlayerPath
 }
 assert.equal(chosen({ externalPlayerPath: '' }, ['/Applications/IINA.app']), '/Applications/IINA.app')
 assert.equal(chosen({ externalPlayerPath: '' }, ['/Applications/IINA.app', '/Applications/VLC.app']), '')
 assert.equal(chosen({ externalPlayerPath: '/Applications/mpv.app' }, ['/Applications/IINA.app']), '/Applications/mpv.app')
 assert.equal(chosen({ externalPlayerPath: '' }, ['/Applications/IINA.app'], 'linux'), '')
+assert.equal(chosen({ externalPlayerPath: '' }, ['/opt/homebrew/bin/mpv'], 'darwin'), '/opt/homebrew/bin/mpv')
+assert.equal(chosen({ externalPlayerPath: '' }, ['/Applications/IINA.app', '/opt/homebrew/bin/mpv'], 'darwin'), '/Applications/IINA.app')
+assert.equal(chosen({ externalPlayerPath: '' }, ['/usr/bin/mpv'], 'linux'), '/usr/bin/mpv')
+assert.equal(chosen({ externalPlayerPath: '' }, ['/usr/bin/vlc', '/usr/bin/mpv'], 'linux'), '')
+assert.equal(chosen({ externalPlayerPath: '' }, ['C:\\Tools\\mpv.exe'], 'win32', { PATH: 'C:\\Tools' }), 'C:\\Tools\\mpv.exe')
+assert.equal(chosen({ externalPlayerPath: '' }, ['C:\\Program Files\\VideoLAN\\VLC\\vlc.exe', 'C:\\Tools\\mpv.exe'], 'win32', { PATH: 'C:\\Tools' }), '')
 
-require('./finish')(diskChecks().then(() => console.log('External player regressions passed: completed files, stream release, concurrent players, path containment, Mac apps, exit codes, IINA default'))
+// When vlc-command fails and no player is configured, spawn falls back to findFallbackPlayer
+const realFallback = stateMain.findFallbackPlayer
+vlcStub = cb => cb(new Error('VLC not found'))
+stateMain.findFallbackPlayer = () => '/opt/homebrew/bin/mpv'
+try {
+  externalPlayer.spawn(null, url, 'Fallback Film', null, 12)
+  assert.equal(spawned.at(-1).command, '/opt/homebrew/bin/mpv')
+  assert.deepEqual(spawned.at(-1).args, ['--force-media-title=Fallback Film', '--start=12', '--', url])
+  spawned.at(-1).proc.emit('close', 0)
+} finally {
+  stateMain.findFallbackPlayer = realFallback
+  vlcStub = cb => cb(null, '/usr/bin/vlc')
+}
+
+// checkInstall checks existence for a configured path
+async function checkInstallTests () {
+  const ok = await new Promise(resolve => externalPlayer.checkInstall(__filename, err => resolve(!err)))
+  const missing = await new Promise(resolve => externalPlayer.checkInstall(path.join(dir, 'nope'), err => resolve(!err)))
+  assert.equal(ok, true, 'existing configured player passes checkInstall')
+  assert.equal(missing, false, 'missing configured player fails checkInstall')
+}
+
+require('./finish')(diskChecks().then(checkInstallTests).then(() => console.log('External player regressions passed: completed files, stream release, concurrent players, path containment, Mac apps, mpv/VLC flags, exit/error codes, IINA/mpv defaults'))
   .catch(err => { console.error(err); process.exitCode = 1 }))

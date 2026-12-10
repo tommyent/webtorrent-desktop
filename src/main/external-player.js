@@ -14,18 +14,50 @@ const windows = require('./windows')
 
 const processes = new Map()
 
+function resolveDefaultPlayer (cb) {
+  vlcCommand((err, vlcPath) => {
+    if (!err && vlcPath) return cb(null, vlcPath, true)
+    const fallback = require('./state').findFallbackPlayer()
+    if (fallback) return cb(null, fallback, false)
+    cb(err || new Error('No external player found'))
+  })
+}
+
 function checkInstall (playerPath, cb) {
-  // check for VLC if external player has not been specified by the user
-  // otherwise assume the player is installed
-  if (!playerPath) return vlcCommand(cb)
-  process.nextTick(() => cb(null))
+  if (!playerPath) return resolveDefaultPlayer(err => cb(err))
+  fs.access(playerPath, fs.constants.F_OK, cb)
+}
+
+function playerArgs (playerPath, url, title, startTime, isVlc = false) {
+  const start = Number.isFinite(startTime) && startTime > 0 ? Math.floor(startTime) : 0
+  const normalized = playerPath.replace(/\\/g, '/')
+  if (path.extname(normalized).toLowerCase() === '.app') return [url]
+  const base = path.basename(normalized).toLowerCase()
+  if (isVlc || base === 'vlc' || base === 'vlc.exe') {
+    return [
+      '--play-and-exit',
+      '--quiet',
+      ...(title ? [`--meta-title=${title}`] : []),
+      ...(start > 0 ? [`--start-time=${start}`] : []),
+      url
+    ]
+  }
+  if (base === 'mpv' || base === 'mpv.exe') {
+    return [
+      ...(title ? [`--force-media-title=${title}`] : []),
+      ...(start > 0 ? [`--start=${start}`] : []),
+      '--',
+      url
+    ]
+  }
+  return [url]
 }
 
 // Bumped by kill(), so a launch still waiting (for the disk, or for VLC to be
 // found) when playback was abandoned doesn't open a player afterwards
 let kills = 0
 
-function spawn (playerPath, url, title, saved) {
+function spawn (playerPath, url, title, saved, startTime = 0) {
   const token = new URL(url).searchParams.get('token')
   const generation = kills
   const completed = completedFile(saved, url)
@@ -36,22 +68,18 @@ function spawn (playerPath, url, title, saved) {
   function launch (filePath) {
     if (generation !== kills) return windows.webtorrent.send('wt-release-external-server', token)
     url = filePath || url
-    if (playerPath) return spawnExternal(playerPath, [url], token, !!filePath)
+    if (playerPath) {
+      return spawnExternal(playerPath, playerArgs(playerPath, url, title, startTime), token, !!filePath)
+    }
 
-    // Try to find and use VLC if external player is not specified
-    vlcCommand((err, vlcPath) => {
+    // Try VLC first, then fall back to IINA (Mac) or mpv
+    resolveDefaultPlayer((err, detectedPath, isVlc) => {
       if (generation !== kills) return windows.webtorrent.send('wt-release-external-server', token)
       if (err) {
         windows.webtorrent.send('wt-release-external-server', token)
         return windows.main.dispatch('externalPlayerExited', token, 1)
       }
-      const args = [
-        '--play-and-exit',
-        '--quiet',
-        ...(title ? [`--meta-title=${title}`] : []),
-        url
-      ]
-      spawnExternal(vlcPath, args, token, !!filePath)
+      spawnExternal(detectedPath, playerArgs(detectedPath, url, title, startTime, isVlc), token, !!filePath)
     })
   }
 }
@@ -123,15 +151,17 @@ function spawnExternal (playerPath, args, token, filePath) {
   const closeModalTimeout = setTimeout(() =>
     windows.main.dispatch('externalPlayerModalClosed', token), 1000)
 
-  child.on('close', code => {
+  function onExit (code) {
     clearTimeout(closeModalTimeout)
-    if (!processes.delete(child)) return // Killed
+    if (!processes.delete(child)) return // Killed or already handled
     windows.webtorrent.send('wt-release-external-server', token)
     log('External player exited with code ', code)
     windows.main.dispatch('externalPlayerExited', token, code)
-  })
+  }
 
+  child.on('close', onExit)
   child.on('error', err => {
     log('External player error', err)
+    onExit(1)
   })
 }

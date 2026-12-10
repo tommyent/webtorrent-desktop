@@ -14,17 +14,23 @@ module.exports = class MediaController {
 
   mediaError (error) {
     const state = this.state
-    if (state.location.url() === 'player') {
-      state.playing.location = 'error'
-      api.externalPlayer.check(state.saved.prefs.externalPlayerPath)
-        .then(isInstalled => {
-          state.modal = {
-            id: 'unsupported-media-modal',
-            error,
-            externalPlayerInstalled: isInstalled
-          }
-        })
-    }
+    const playing = state.playing
+    if (state.location.url() !== 'player' || playing.location !== 'local') return
+    playing.location = 'error'
+    playing.mediaError = error
+    api.externalPlayer.check(state.saved.prefs.externalPlayerPath)
+      .then(isInstalled => {
+        if (state.location.url() !== 'player' || state.playing !== playing || playing.location !== 'error') return
+        if (isInstalled) {
+          this.openExternalPlayer()
+          return
+        }
+        state.modal = {
+          id: 'unsupported-media-modal',
+          error,
+          externalPlayerInstalled: false
+        }
+      })
   }
 
   mediaTimeUpdate () {
@@ -49,6 +55,13 @@ module.exports = class MediaController {
   openExternalPlayer () {
     const state = this.state
     const playing = state.playing
+    const mediaElement = typeof document !== 'undefined'
+      ? document.querySelector('.letterbox > ' + playing.type)
+      : null
+    const rawTime = mediaElement && Number.isFinite(mediaElement.currentTime)
+      ? mediaElement.currentTime
+      : (playing.currentTime || playing.jumpToTime || 0)
+    const startTime = Math.floor(rawTime)
     playing.location = 'external'
 
     const onServerRunning = () => {
@@ -67,7 +80,8 @@ module.exports = class MediaController {
       api.externalPlayer.open(
         state.saved.prefs.externalPlayerPath,
         mediaURL,
-        state.window.title)
+        state.window.title,
+        startTime > 0 ? startTime : undefined)
     }
 
     if (state.server != null) onServerRunning()
@@ -78,6 +92,13 @@ module.exports = class MediaController {
     const modal = this.state.modal
     if (modal && modal.id === 'unsupported-media-modal') {
       modal.externalPlayerNotFound = true
+    } else {
+      this.state.modal = {
+        id: 'unsupported-media-modal',
+        error: this.state.playing.mediaError || '',
+        externalPlayerInstalled: false,
+        externalPlayerNotFound: true
+      }
     }
   }
 }

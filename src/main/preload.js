@@ -54,8 +54,8 @@ contextBridge.exposeInMainWorld('webtorrent', {
       once('checkForExternalPlayer', resolve)
       ipcRenderer.send('checkForExternalPlayer', filePath)
     }),
-    open: (filePath, mediaURL, title) =>
-      ipcRenderer.send('openExternalPlayer', filePath, mediaURL, title),
+    open: (filePath, mediaURL, title, startTime) =>
+      ipcRenderer.send('openExternalPlayer', filePath, mediaURL, title, startTime),
     openInstallPage: () => ipcRenderer.invoke('openHelpPage', 'vlc'),
     quit: () => ipcRenderer.send('quitExternalPlayer')
   },
