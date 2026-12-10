@@ -134,7 +134,9 @@ const chosen = (prefs, apps, platform = 'darwin', env = {}) => {
 }
 assert.equal(chosen({ externalPlayerPath: '' }, ['/Applications/IINA.app']), '/Applications/IINA.app')
 assert.equal(chosen({ externalPlayerPath: '' }, ['/Applications/IINA.app', '/Applications/VLC.app']), '')
-assert.equal(chosen({ externalPlayerPath: '/Applications/mpv.app' }, ['/Applications/IINA.app']), '/Applications/mpv.app')
+assert.equal(chosen({ externalPlayerPath: '/Applications/mpv.app' }, ['/Applications/mpv.app', '/Applications/IINA.app']), '/Applications/mpv.app')
+assert.equal(chosen({ externalPlayerPath: '/opt/homebrew/bin/mpv' }, ['/Applications/VLC.app']), '', 'removed mpv falls back to VLC')
+assert.equal(chosen({ externalPlayerPath: '/opt/homebrew/bin/mpv' }, ['/Applications/IINA.app']), '/Applications/IINA.app', 'removed mpv falls back to IINA')
 assert.equal(chosen({ externalPlayerPath: '' }, ['/Applications/IINA.app'], 'linux'), '')
 assert.equal(chosen({ externalPlayerPath: '' }, ['/opt/homebrew/bin/mpv'], 'darwin'), '/opt/homebrew/bin/mpv')
 assert.equal(chosen({ externalPlayerPath: '' }, ['/Applications/IINA.app', '/opt/homebrew/bin/mpv'], 'darwin'), '/Applications/IINA.app')
@@ -163,6 +165,18 @@ async function checkInstallTests () {
   const missing = await new Promise(resolve => externalPlayer.checkInstall(path.join(dir, 'nope'), err => resolve(!err)))
   assert.equal(ok, true, 'existing configured player passes checkInstall')
   assert.equal(missing, false, 'missing configured player fails checkInstall')
+}
+
+// macOS VLC.app / mpv.app resolve to their inner binary so title and start time are passed
+if (process.platform === 'darwin') {
+  const fakeMpvApp = path.join(dir, 'mpv.app')
+  const innerMpv = path.join(fakeMpvApp, 'Contents', 'MacOS', 'mpv')
+  fs.mkdirSync(path.dirname(innerMpv), { recursive: true })
+  fs.writeFileSync(innerMpv, '')
+  externalPlayer.spawn(fakeMpvApp, url, 'Bundle Film', null, 55.4)
+  assert.equal(spawned.at(-1).command, innerMpv)
+  assert.deepEqual(spawned.at(-1).args, ['--force-media-title=Bundle Film', '--start=55', '--', url])
+  spawned.at(-1).proc.emit('close', 0)
 }
 
 require('./finish')(diskChecks().then(checkInstallTests).then(() => console.log('External player regressions passed: completed files, stream release, concurrent players, path containment, Mac apps, mpv/VLC flags, exit/error codes, IINA/mpv defaults'))

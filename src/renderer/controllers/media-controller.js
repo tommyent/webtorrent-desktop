@@ -1,6 +1,6 @@
 const api = require('../lib/api')
+const { dispatch } = require('../lib/dispatcher')
 const Playlist = require('../lib/playlist')
-
 // Controls local play back: the <video>/<audio> tag and VLC
 // Does not control remote casting (Chromecast etc)
 module.exports = class MediaController {
@@ -12,23 +12,28 @@ module.exports = class MediaController {
     this.state.playing.isStalled = true
   }
 
-  mediaError (error) {
+  mediaError (error, autoHandoff = true) {
     const state = this.state
     const playing = state.playing
+    const { infoHash, fileIndex } = playing
     if (state.location.url() !== 'player' || playing.location !== 'local') return
     playing.location = 'error'
     playing.mediaError = error
     api.externalPlayer.check(state.saved.prefs.externalPlayerPath)
       .then(isInstalled => {
-        if (state.location.url() !== 'player' || state.playing !== playing || playing.location !== 'error') return
-        if (isInstalled) {
+        if (state.location.url() !== 'player' ||
+            state.playing !== playing ||
+            playing.location !== 'error' ||
+            playing.infoHash !== infoHash ||
+            playing.fileIndex !== fileIndex) return
+        if (autoHandoff && isInstalled) {
           this.openExternalPlayer()
           return
         }
         state.modal = {
           id: 'unsupported-media-modal',
           error,
-          externalPlayerInstalled: false
+          externalPlayerInstalled: isInstalled
         }
       })
   }
@@ -85,7 +90,13 @@ module.exports = class MediaController {
     }
 
     if (state.server != null) onServerRunning()
-    else api.torrent.onceServerRunning(onServerRunning)
+    else {
+      if (playing.externalPlayerRevoked) {
+        playing.externalPlayerRevoked = false
+        dispatch('restartPlaybackServer')
+      }
+      api.torrent.onceServerRunning(onServerRunning)
+    }
   }
 
   externalPlayerNotFound () {

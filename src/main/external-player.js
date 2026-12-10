@@ -28,6 +28,17 @@ function checkInstall (playerPath, cb) {
   fs.access(playerPath, fs.constants.F_OK, cb)
 }
 
+function resolveBundleBinary (playerPath, exists = fs.existsSync) {
+  if (process.platform !== 'darwin') return playerPath
+  const base = path.basename(playerPath).toLowerCase()
+  const inner = base === 'vlc.app'
+    ? path.join(playerPath, 'Contents', 'MacOS', 'VLC')
+    : base === 'mpv.app'
+      ? path.join(playerPath, 'Contents', 'MacOS', 'mpv')
+      : null
+  return inner && exists(inner) ? inner : playerPath
+}
+
 function playerArgs (playerPath, url, title, startTime, isVlc = false) {
   const start = Number.isFinite(startTime) && startTime > 0 ? Math.floor(startTime) : 0
   const normalized = playerPath.replace(/\\/g, '/')
@@ -69,7 +80,8 @@ function spawn (playerPath, url, title, saved, startTime = 0) {
     if (generation !== kills) return windows.webtorrent.send('wt-release-external-server', token)
     url = filePath || url
     if (playerPath) {
-      return spawnExternal(playerPath, playerArgs(playerPath, url, title, startTime), token, !!filePath)
+      const execPath = resolveBundleBinary(playerPath)
+      return spawnExternal(execPath, playerArgs(execPath, url, title, startTime), token, !!filePath)
     }
 
     // Try VLC first, then fall back to IINA (Mac) or mpv
@@ -79,7 +91,8 @@ function spawn (playerPath, url, title, saved, startTime = 0) {
         windows.webtorrent.send('wt-release-external-server', token)
         return windows.main.dispatch('externalPlayerExited', token, 1)
       }
-      spawnExternal(detectedPath, playerArgs(detectedPath, url, title, startTime, isVlc), token, !!filePath)
+      const execPath = resolveBundleBinary(detectedPath)
+      spawnExternal(execPath, playerArgs(execPath, url, title, startTime, isVlc), token, !!filePath)
     })
   }
 }

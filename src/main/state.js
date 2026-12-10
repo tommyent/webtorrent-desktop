@@ -128,11 +128,15 @@ function findFallbackPlayer (exists = require('fs').existsSync, platform = proce
     findInPath(['mpv'], exists, platform, env)
 }
 
-// With no player chosen, files the built-in player can't handle (e.g. Dolby
-// audio) go to VLC. If VLC isn't installed, fall back to IINA (Mac) or mpv.
+// With no player chosen (or a saved player that no longer exists), files the
+// built-in player can't handle go to VLC, or IINA (Mac) / mpv when VLC is absent.
 // Set here, at load, so it counts as the trusted starting value.
 function defaultExternalPlayer (prefs, exists = require('fs').existsSync, platform = process.platform, env = process.env) {
-  if (prefs.externalPlayerPath || hasVlc(exists, platform, env)) return
+  if (prefs.externalPlayerPath && exists(prefs.externalPlayerPath)) return
+  if (hasVlc(exists, platform, env)) {
+    prefs.externalPlayerPath = ''
+    return
+  }
   const fallback = findFallbackPlayer(exists, platform, env)
   if (fallback) prefs.externalPlayerPath = fallback
 }

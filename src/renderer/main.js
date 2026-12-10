@@ -295,12 +295,16 @@ const dispatchHandlers = {
 
   // Local media: <video>, <audio>, external players
   mediaStalled: () => controllers.media().mediaStalled(),
-  mediaError: (err) => controllers.media().mediaError(err),
+  mediaError: (err, autoHandoff) => controllers.media().mediaError(err, autoHandoff),
   mediaTimeUpdate: () => controllers.media().mediaTimeUpdate(),
   mediaMouseMoved: () => controllers.media().mediaMouseMoved(),
   mediaControlsMouseEnter: () => controllers.media().controlsMouseEnter(),
   mediaControlsMouseLeave: () => controllers.media().controlsMouseLeave(),
   openExternalPlayer: () => controllers.media().openExternalPlayer(),
+  restartPlaybackServer: () => {
+    const torrent = state.getPlayingTorrentSummary()
+    if (torrent) controllers.playback().startServer(torrent, state.playing.fileIndex)
+  },
   externalPlayerNotFound: () => controllers.media().externalPlayerNotFound(),
   externalPlayerModalClosed: token => {
     if (state.playing.location === 'external' && state.playing.externalPlayerToken === token) state.modal = null
@@ -310,7 +314,12 @@ const dispatchHandlers = {
     delete state.externalStreams[token]
     if (state.playing.location !== 'external' || state.playing.externalPlayerToken !== token) return
     if (code === 0) backToList()
-    else controllers.media().externalPlayerNotFound()
+    else {
+      state.server = null
+      state.playing.externalPlayerOpened = false
+      state.playing.externalPlayerRevoked = true
+      controllers.media().externalPlayerNotFound()
+    }
   },
 
   // Remote casting: Chromecast, Airplay, etc

@@ -185,7 +185,7 @@ function renderMedia (state) {
       onLoadedMetadata={onLoadedMetadata}
       onEnded={onEnded}
       onStalled={dispatcher('mediaStalled')}
-      onError={dispatcher('mediaError')}
+      onError={onMediaError}
       onTimeUpdate={dispatcher('mediaTimeUpdate')}
       onEncrypted={dispatcher('mediaEncrypted')}
     >
@@ -204,6 +204,15 @@ function renderMedia (state) {
       {renderOverlay(state)}
     </div>
   )
+  function onMediaError (e) {
+    const err = e && e.target && e.target.error
+    if (err && err.code === 1) return // MEDIA_ERR_ABORTED
+    const isNetworkError = err && err.code === 2
+    const message = isNetworkError
+      ? 'Network error while reading media'
+      : (err && err.message) || 'Media codec unsupported'
+    dispatch('mediaError', message, !isNetworkError)
+  }
 
   function onLoadedMetadata (e) {
     const mediaElement = e.target

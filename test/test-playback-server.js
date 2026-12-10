@@ -122,6 +122,17 @@ async function mediaErrorChecks () {
   assert.equal(state.modal.externalPlayerNotFound, true)
   assert.equal(state.modal.error, 'Audio codec unsupported')
 
+  // Network/read error (autoHandoff = false) shows the modal instead of auto-launching
+  state.modal = null
+  state.playing = Object.assign(State.getDefaultPlayState(), { type: 'video', location: 'local', infoHash: a.infoHash, fileIndex: 0 })
+  window.webtorrent.externalPlayer.check = () => Promise.resolve(true)
+  const openedBeforeNetworkErr = opened.length
+  media.mediaError('Network error while reading media', false)
+  await settle()
+  assert.equal(opened.length, openedBeforeNetworkErr, 'network error does not auto-launch external player')
+  assert.equal(state.modal.id, 'unsupported-media-modal')
+  assert.equal(state.modal.externalPlayerInstalled, true)
+
   // With no external player installed, mediaError opens the install modal
   state.modal = null
   state.playing = Object.assign(State.getDefaultPlayState(), { type: 'video', location: 'local', infoHash: a.infoHash, fileIndex: 0 })
@@ -130,6 +141,18 @@ async function mediaErrorChecks () {
   await settle()
   assert.equal(state.modal.id, 'unsupported-media-modal')
   assert.equal(state.modal.externalPlayerInstalled, false)
+
+  // Switching files while check is pending cancels auto-handoff
+  state.modal = null
+  state.playing = Object.assign(State.getDefaultPlayState(), { type: 'video', location: 'local', infoHash: a.infoHash, fileIndex: 0 })
+  let resolveFileCheck
+  window.webtorrent.externalPlayer.check = () => new Promise(resolve => { resolveFileCheck = resolve })
+  const openedBeforeFileSwitch = opened.length
+  media.mediaError('Audio codec unsupported')
+  state.playing.fileIndex = 1
+  resolveFileCheck(true)
+  await settle()
+  assert.equal(opened.length, openedBeforeFileSwitch, 'changing file cancels pending auto-handoff')
 
   // Leaving the player while check is pending cancels auto-handoff
   state.modal = null
@@ -142,6 +165,19 @@ async function mediaErrorChecks () {
   resolveCheck(true)
   await settle()
   assert.equal(opened.length, openedBeforeCancel, 'leaving player cancels pending auto-handoff')
+
+  // Retry after a failed launch (revoked server grant) requests a fresh server before opening
+  const dispatched = []
+  require('../src/renderer/lib/dispatcher').setDispatch(action => dispatched.push(action))
+  state.server = null
+  state.playing = Object.assign(State.getDefaultPlayState(), {
+    type: 'video', location: 'external', infoHash: a.infoHash, fileIndex: 0, externalPlayerRevoked: true
+  })
+  media.openExternalPlayer()
+  assert.deepEqual(dispatched, ['restartPlaybackServer'], 'retry after revoked grant restarts playback server')
+  state.server = { ...reply(a, 2), filePaths: ['a.mp4?token=fresh'], token: 'fresh' }
+  serverRunning()
+  assert.equal(state.playing.externalPlayerToken, 'fresh', 'retried launch uses fresh stream token')
 }
 // Windows taskbar toolbar buttons map (hasNext, hasPrevious) in the same order as menu.
 const thumbarButtons = []

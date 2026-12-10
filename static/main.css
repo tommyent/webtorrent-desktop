@@ -987,6 +987,30 @@ body.drag .app::after {
   margin-top: 6px;
 }
 
+/* Keep transport, volume, video, and cast controls on one row down to WINDOW_MIN_WIDTH (425px) */
+@media (max-width: 499px) {
+  .player .controls .icon {
+    margin-left: 4px;
+    margin-right: 4px;
+  }
+  .player .controls .icon.skip-previous,
+  .player .controls .icon.play-pause,
+  .player .controls .icon.skip-next {
+    margin-left: 2px;
+    margin-right: 2px;
+  }
+  .player .controls .icon.fullscreen {
+    margin-right: 10px;
+  }
+  .player .controls .volume-slider {
+    width: 44px;
+    margin-right: 4px;
+  }
+  .player .controls .time {
+    display: none;
+  }
+}
+
 .app.hide-video-controls .player .controls {
   opacity: 0;
 }
