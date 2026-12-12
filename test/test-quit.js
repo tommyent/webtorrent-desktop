@@ -4,6 +4,8 @@ const { EventEmitter, once } = require('node:events')
 const app = new EventEmitter()
 const ipcMain = new EventEmitter()
 const sender = {}
+const engine = {}
+const commands = []
 let request
 let exits = 0
 let save
@@ -17,8 +19,12 @@ function stub (name, exports) {
 }
 
 stub('electron', { app, ipcMain })
-stub('../src/main/windows', { main: { win: { webContents: sender }, dispatch: (_, id) => { request = id }, show () {}, send () {} } })
-for (const name of ['log', 'menu', 'renderer-files', 'file-permissions']) stub('../src/main/' + name, {})
+stub('../src/main/windows', {
+  main: { win: { webContents: sender }, dispatch: (_, id) => { request = id }, show () {}, send () {} },
+  webtorrent: { win: { webContents: engine }, send: name => commands.push(name) }
+})
+stub('../src/main/log', () => {})
+for (const name of ['menu', 'renderer-files', 'file-permissions']) stub('../src/main/' + name, {})
 
 // A quit gets 4 seconds to save (ipc.js). The test fires that limit by hand instead of sitting it out.
 const realSetTimeout = global.setTimeout
@@ -40,6 +46,7 @@ function requestQuit () {
 }
 
 async function main () {
+  app.ipcReadyWebTorrent = true
   const preferenceSave = save({ sender }, {})
   assert.ok(requestQuit())
   const staleRequest = request
@@ -59,8 +66,14 @@ async function main () {
   pending.shift()()
   await firstQuit
   assert.equal(exits, 0, 'an expired attempt cannot finish its successor')
+  assert.deepEqual(commands, [], 'keep the engine running until the current snapshot is saved')
   pending.shift()()
   await retry
+  assert.deepEqual(commands, ['shutdownEngine'])
+  assert.ok(requestQuit(), 'repeated quit cannot interrupt engine cleanup')
+  ipcMain.emit('engineShutdownComplete', { sender })
+  assert.equal(exits, 0, 'the UI cannot acknowledge engine shutdown')
+  ipcMain.emit('engineShutdownComplete', { sender: engine })
   assert.equal(exits, 1)
   assert.equal(requestQuit(), false, 'the acknowledged snapshot allows exit')
 }
