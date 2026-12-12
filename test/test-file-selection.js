@@ -144,8 +144,11 @@ async function main () {
   ipc.emit('wt-stop-server', {}, false)
   assert.equal(await status(secondGrant.localURL + '/' + secondGrant.filePaths[0]), 403)
 
+  ipc.emit('shutdownEngine')
+  await until('engine shutdown', () => sent.some(([name]) => name === 'engineShutdownComplete'))
+  assert.ok(window.client.destroyed)
+  assert.equal(window.client.torrents.length, 0)
   await new Promise(resolve => seeder.destroy(resolve))
-  await new Promise(resolve => window.client.destroy(resolve))
   fs.rmSync(dir, { recursive: true, force: true })
 
   uiChecks()

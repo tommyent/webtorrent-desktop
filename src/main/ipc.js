@@ -52,9 +52,17 @@ function init () {
   // Preference saves use the same IPC. Only this quit attempt's snapshot can finish it.
   let quitRequest = 0
   let quitTimeout
-  let quitSaved = false
+  let engineTimeout
+  let quitReady = false
+  function finishQuit () {
+    clearTimeout(engineTimeout)
+    ipcMain.removeListener('engineShutdownComplete', finishQuit)
+    quitReady = true
+    app.quit()
+  }
+
   app.on('before-quit', event => {
-    if (quitSaved) return
+    if (quitReady) return
     event.preventDefault()
     if (app.isQuitting) return
     app.isQuitting = true
@@ -180,10 +188,14 @@ function init () {
       throw new TypeError('Invalid saved state')
     }
     await modules.stateStore.save(saved)
-    if (app.isQuitting && request === quitRequest && !quitSaved) {
+    if (app.isQuitting && request === quitRequest && quitTimeout) {
       clearTimeout(quitTimeout)
-      quitSaved = true
-      app.quit()
+      quitTimeout = null
+      if (!app.ipcReadyWebTorrent) return finishQuit()
+      // Give the engine a chance to close its sockets before Electron waits for its exit.
+      engineTimeout = setTimeout(finishQuit, 2000)
+      ipcMain.once('engineShutdownComplete', finishQuit)
+      windows.webtorrent.send('shutdownEngine')
     }
   })
   ipcMain.handle('checkDownloadPath', (e, filePath) => {
@@ -528,7 +540,7 @@ function init () {
       return
     }
 
-    if (name === 'ipcReadyWebTorrent' || name === 'engineStartupFailed') {
+    if (name === 'ipcReadyWebTorrent' || name === 'engineStartupFailed' || name === 'engineShutdownComplete') {
       if (windows.webtorrent.win && e.sender === windows.webtorrent.win.webContents) {
         return oldEmit.call(ipcMain, name, e, ...args)
       }

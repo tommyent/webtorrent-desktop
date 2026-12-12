@@ -147,6 +147,11 @@ function init () {
   ipcRenderer.on('wt-cast-command', (e, envelope) =>
     getCastEngine().handle(envelope))
 
+  ipcRenderer.once('shutdownEngine', () => {
+    const finish = () => ipcRenderer.send('engineShutdownComplete')
+    if (client.destroyed) return finish()
+    client.destroy(finish)
+  })
   ipcRenderer.send('ipcReadyWebTorrent')
 
   window.addEventListener('error', (e) =>
