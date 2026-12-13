@@ -6,9 +6,66 @@ const { pathToFileURL } = require('node:url')
 
 const load = file => import(pathToFileURL(path.join(__dirname, '..', 'node_modules', file)).href)
 
+async function checkSlowWrite (Torrent) {
+  const { default: File } = await load('webtorrent/lib/file.js')
+  const { default: Piece } = await load('torrent-piece/index.js')
+  const { default: ImmediateStore } = await load('immediate-chunk-store/index.js')
+  const { default: CacheStore } = await load('cache-chunk-store/index.js')
+  const data = Buffer.from('abcdefgh')
+  let finishWrite
+  let respond
+  const t = Object.assign(Object.create(Torrent.prototype), {
+    pieceLength: data.length,
+    lastPieceLength: data.length,
+    pieces: [new Piece(data.length)],
+    bitfield: new Map(),
+    _reservations: [],
+    wires: [],
+    ready: true,
+    _hashes: [require('node:crypto').createHash('sha1').update(data).digest('hex')],
+    _debug () {},
+    _select () {},
+    _deselect () {},
+    critical () {},
+    _checkDone () {},
+    _update () {},
+    store: new ImmediateStore(new CacheStore({
+      chunkLength: data.length,
+      get () { assert.fail('read from a blocked drive') },
+      put (index, bytes, cb) { finishWrite = cb }
+    }, { max: 1 }))
+  })
+  const wire = {
+    requests: [],
+    downloadSpeed: () => 0,
+    request (index, offset, length, cb) { respond = cb }
+  }
+  const file = new File(t, { name: 'movie.mkv', path: 'movie.mkv', length: data.length, offset: 0 })
+  const cancelled = file[Symbol.asyncIterator]()
+  const pending = cancelled.next()
+  await cancelled.return()
+  assert.ok((await pending).done)
+  assert.equal(t.listenerCount('stream-ready') + t.listenerCount('verified'), 0)
+  const read = () => file.arrayBuffer({ start: 2, end: 5 }).then(buf => Buffer.from(buf).toString())
+  const waiting = read()
+  assert.ok(t._request(wire, 0))
+  await respond(null, Buffer.alloc(data.length))
+  assert.equal(finishWrite, undefined, 'bad hash never reaches storage')
+  assert.ok(t._request(wire, 0))
+  await respond(null, data)
+  const reads = Promise.all([waiting, read()])
+  const blocked = new Promise(resolve => setImmediate(resolve, 'blocked'))
+  assert.deepEqual(await Promise.race([reads, blocked]), ['cdef', 'cdef'], 'waiting and late readers stream before the write finishes')
+  assert.ok(!t.bitfield.get(0), 'not saved yet')
+  finishWrite(null)
+  assert.ok(t.bitfield.get(0), 'saved only after the write')
+  assert.equal(await read(), 'cdef', 'a repeat read hits the usual cache after the write')
+}
+
 async function main () {
   // A torrent destroyed while its metadata is being parsed stops there.
   const { default: Torrent } = await load('webtorrent/lib/torrent.js')
+  await checkSlowWrite(Torrent)
   const torrent = {
     metadata: null,
     destroyed: false,

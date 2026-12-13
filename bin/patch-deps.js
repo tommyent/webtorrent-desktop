@@ -9,6 +9,61 @@ const path = require('path')
 
 const patches = [
   {
+    // After the hash matches, ImmediateChunkStore can serve the piece during a
+    // slow write. Only the write callback may update the resume map or tell peers.
+    file: 'webtorrent/lib/torrent.js',
+    from: `          self._checkDone()
+          onUpdateTick()
+        })
+      } else {`,
+    to: `          self._checkDone()
+          onUpdateTick()
+        })
+        piece.streamReady = true
+        self.emit('stream-ready', index)
+      } else {`
+  },
+  {
+    // Reads during a write bypass the normal read cache. Keep those pieces
+    // there on success so reopening the stream needn't hit the busy drive.
+    file: 'webtorrent/lib/torrent.js',
+    from: `            self.pieces[index] = null
+            self._markVerified(index)`,
+    to: `            if (piece.streamed) self.store?.store.cache?.set(index, buf)
+            self._markVerified(index)`
+  },
+  {
+    file: 'webtorrent/lib/file-iterator.js',
+    from: `        if (!this._torrent.bitfield.get(index)) {
+          const listener = i => {
+            if (i === index || this.destroyed) {
+              this._torrent.removeListener('verified', listener)
+              if (i === index) {
+                pump(index, opts)
+              } else {
+                resolve({ done: true })
+              }
+            }
+          }
+
+          this._torrent.on('verified', listener)`,
+    to: `        const piece = this._torrent.pieces[index]
+        if (piece?.streamReady) piece.streamed = true
+        else if (!this._torrent.bitfield.get(index)) {
+          const listener = i => {
+            if (i !== index && !this.destroyed) return
+            this._torrent.removeListener('verified', listener)
+            this._torrent.removeListener('stream-ready', listener)
+            this.removeListener('return', listener)
+            if (this.destroyed) return resolve({ done: true })
+            pump(index, opts)
+          }
+
+          this.once('return', listener)
+          this._torrent.on('stream-ready', listener)
+          this._torrent.on('verified', listener)`
+  },
+  {
     // Two peers can deliver metadata at once, or the torrent can be destroyed
     // while it is parsed: recheck after the await (webtorrent-desktop-78v).
     file: 'webtorrent/lib/torrent.js',
