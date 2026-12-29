@@ -31,7 +31,7 @@ Click a picture to see it full size.
   </tr>
 </table>
 
-**This fork also adds:** torrent search, rules that stop seeding, picture in picture, download and upload limits, IINA support, safer torrent creation and removal, clearer drive and engine failures, and an optional update notice. [See every fork change →](docs/features.md#what-this-fork-adds)
+**This fork also adds:** torrent search, rules that stop seeding, picture in picture, download and upload limits, one-click handoff to VLC, IINA or mpv, safer torrent creation and removal, clearer drive and engine failures, and an optional update notice. [See every fork change →](docs/features.md#what-this-fork-adds)
 
 ## Install
 

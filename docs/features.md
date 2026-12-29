@@ -12,7 +12,8 @@ sample torrents let you try the player with Creative Commons films.
 <a href="screenshots/player.jpg"><img src="screenshots/player.jpg" alt="Sintel in the WebTorrent player with playback controls" width="620"></a>
 
 Stream video before the torrent finishes. The player includes playback, subtitle, fullscreen,
-and casting controls. On macOS, IINA is supported alongside VLC and other external players.
+and casting controls. A button in the controls opens the video in VLC, IINA (macOS) or mpv at the
+same point, and videos the built-in player can't decode go there on their own.
 
 ## Manage downloads
 
@@ -76,6 +77,8 @@ and torrent creation already existed in the upstream app; the fork improves thos
   and navigation redraws correctly after fullscreen changes.
 - **Slow drives:** path checks for opening, showing, and removing downloaded files no longer
   block the main window while a download drive is slow. List redraws avoid a per-file blocking call.
+  Streaming keeps playing pieces that have downloaded and passed their check while the drive is
+  still writing them.
 - **Watch folder:** it picks up new `.torrent` files without tracking unrelated files, including
   when the folder path contains parentheses or a later folder name contains a dot.
 
@@ -92,10 +95,14 @@ and torrent creation already existed in the upstream app; the fork improves thos
   small window that floats above other apps.
 - **Volume and position:** the volume is kept for the next video and the next launch. The resume
   position is saved when playback is paused and when the player closes.
-- **External players:** the chosen macOS app opens through Launch Services, and IINA is selected
-  when installed and VLC is unavailable. Completed files open directly; streams for unfinished
-  files continue after returning to the torrent list. Failed background resumes leave other
-  playback alone.
+- **External players:** with no player chosen in Preferences, the app uses VLC, then IINA (macOS)
+  or mpv, whichever is installed, and it falls back the same way when a saved player has been
+  removed. The open-in button in the video controls hands the current video to that player; VLC
+  and mpv start at the same position and show the video's title. A video whose format the
+  built-in player can't decode opens in the external player automatically, while a network or
+  read error stays in the built-in player. If no player is installed, the app says so. Completed
+  files open directly; streams for unfinished files continue after returning to the torrent list.
+  Failed background resumes leave other playback alone.
 - **Playback stability:** unknown media duration no longer hangs the player; a failed cast
   returns to the visible player instead of leaving video playing unseen. Audio tracks without
   names get numbered labels and their language when available. Audio metadata loads from streamed
