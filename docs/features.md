@@ -12,8 +12,8 @@ sample torrents let you try the player with Creative Commons films.
 <a href="screenshots/player.jpg"><img src="screenshots/player.jpg" alt="Sintel in the WebTorrent player with playback controls" width="620"></a>
 
 Stream video before the torrent finishes. The player includes playback, subtitle, fullscreen,
-and casting controls. A button in the controls opens the video in VLC, IINA (macOS) or mpv at the
-same point, and videos the built-in player can't decode go there on their own.
+and casting controls. A button in the controls opens the video in VLC, IINA (macOS) or mpv, and
+videos the built-in player can't decode go there on their own.
 
 ## Manage downloads
 
