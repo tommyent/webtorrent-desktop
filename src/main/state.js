@@ -137,8 +137,7 @@ function defaultExternalPlayer (prefs, exists = require('fs').existsSync, platfo
     prefs.externalPlayerPath = ''
     return
   }
-  const fallback = findFallbackPlayer(exists, platform, env)
-  if (fallback) prefs.externalPlayerPath = fallback
+  prefs.externalPlayerPath = findFallbackPlayer(exists, platform, env)
 }
 
 async function save (saved) {

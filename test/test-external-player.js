@@ -137,6 +137,7 @@ assert.equal(chosen({ externalPlayerPath: '' }, ['/Applications/IINA.app', '/App
 assert.equal(chosen({ externalPlayerPath: '/Applications/mpv.app' }, ['/Applications/mpv.app', '/Applications/IINA.app']), '/Applications/mpv.app')
 assert.equal(chosen({ externalPlayerPath: '/opt/homebrew/bin/mpv' }, ['/Applications/VLC.app']), '', 'removed mpv falls back to VLC')
 assert.equal(chosen({ externalPlayerPath: '/opt/homebrew/bin/mpv' }, ['/Applications/IINA.app']), '/Applications/IINA.app', 'removed mpv falls back to IINA')
+assert.equal(chosen({ externalPlayerPath: '/opt/homebrew/bin/mpv' }, []), '', 'removed mpv clears stale path when no other player is installed')
 assert.equal(chosen({ externalPlayerPath: '' }, ['/Applications/IINA.app'], 'linux'), '')
 assert.equal(chosen({ externalPlayerPath: '' }, ['/opt/homebrew/bin/mpv'], 'darwin'), '/opt/homebrew/bin/mpv')
 assert.equal(chosen({ externalPlayerPath: '' }, ['/Applications/IINA.app', '/opt/homebrew/bin/mpv'], 'darwin'), '/Applications/IINA.app')
